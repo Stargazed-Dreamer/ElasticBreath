@@ -21,8 +21,34 @@ jobs:
       - name: Restore
         run: dotnet restore ElasticBreath.sln
 
-      - name: Build
-        run: dotnet build ElasticBreath.sln --configuration Release --no-restore
+      - name: Build (warnings as errors)
+        run: dotnet build ElasticBreath.sln --configuration Release --no-restore -warnaserror
 
       - name: Test
         run: dotnet test ElasticBreath.sln --configuration Release --no-build --verbosity normal
+
+      - name: Publish portable smoke check
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $outDir = './publish-smoke'
+          if (Test-Path $outDir) { Remove-Item $outDir -Recurse -Force }
+          dotnet publish ElasticBreath.App/ElasticBreath.App.csproj -c Release -p:PublishProfile=Portable -o $outDir
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)" }
+
+          $required = @(
+            'ElasticBreath.App.exe',
+            'app.meta.json',
+            'i18n/zh-CN.json',
+            'i18n/en-US.json',
+            'Resource/icon.ico'
+          )
+          foreach ($rel in $required) {
+            $path = Join-Path $outDir $rel
+            if (-not (Test-Path $path)) { throw "Missing required portable file: $rel" }
+          }
+
+          $forbidden = @(Get-ChildItem -Path $outDir -Recurse -File | Where-Object { $_.Extension -in '.pdb', '.dll' })
+          if ($forbidden.Count -gt 0) {
+            throw "Unexpected .pdb/.dll files in portable publish output: $($forbidden.Name -join ', ')"
+          }

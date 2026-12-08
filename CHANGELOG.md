@@ -6,17 +6,37 @@
 
 ## [Unreleased]
 
+### Added
+
+- 新增单实例守卫 `SingleInstanceGuard`（命名 `Mutex` + `EventWaitHandle`）：二次启动自动唤醒已运行主窗口，避免重复计时与配置文件写冲突。
+- 新增休息期绿色边缘光晕/闪烁开关（`EnableRestEdgeGlow`，默认关闭）；手动开启后检测到归来活动的首秒即刻隐藏休息绿晕，不干扰恢复工作。
+- 新增三级顶部进度条独立配置开关（默认全关）：工作期显示、工作安全期也显示（强依赖工作期开关）与休息期显示；自动迁移旧配置 `enableTopProgressBar`。
+- 新增纯 WPF「柔雾暖纸（Calm Paper）」极简扁平主题（`UI/Themes/FlatTheme.xaml`）：暖纸画布、无边框卡片、胶囊主按钮、扁平滑动开关、等宽数字计时与内联微反馈（替代模态 `MessageBox`）。
+- 新增主窗口空闲态“暂停监测”入口，看视频或演示时可一键阻止自动切入工作。
+- 新增 `IInputMonitor`、`ISessionMonitor` 接口抽象以及 `SnapshotViewMapper`、`OverlayCoordinator`、`TrayIconController` 三个独立协作模块，大幅瘦身 `MainWindow.xaml.cs`。
+- 扩充全套确定性单元测试覆盖：`BreathEngine` 虚拟时钟状态机、`EdgeOverlayPixelRenderer` premultiplied 像素不变量与 Canary 越界保护、`SettingsStore` 表达式往返/迁移/容错、`LocalizationTests` 键对称与占位符门禁、`CrashRecoveryTests`、`SnapshotViewMapperTests` 等。
+
 ### Changed
 
-- 整理仓库文档与脚本目录结构：将 `ARCHITECTURE.md`、`STATE_MACHINE.md`、`USER_GUIDE.md`、`design.md` 统一收拢至 `docs/`（其中 `design.md` 重命名为 `docs/DESIGN.md`）；在 `AGENTS.md` 中确立文档单一事实源（SSOT）与编写规矩；新增 `scripts/build.ps1` 统一替代根目录遗留的批处理脚本；补全 `.gitignore` 对 `.workbuddy/`、`temp/` 与 `docs/screenshots/local/` 的排除规则。
-- 校准全仓文档与链接，移除过时的已删功能说明与硬编码版本号/键数/行数，并在 `docs/DESIGN.md` 明确各特性演进状态标签。
+- 重构 `BreathEngine` 为纯 `net8.0` 无 WPF 状态机：改用 `TimeProvider` 单调时钟与休眠跳变保护（`>30s` 归零转 `Idle`）；离开判定统一为“离开转空闲（`Idle`）”（默认 `10*60`）；`Idle → Working` 与 `Resting → Working` 统一采用软衰减活动探测（`RestToWorkDetectSeconds` 默认降至 `10` 秒）；合并【暂停/继续】与【暂停提醒/恢复提醒】为单一受信 `Paused` 态，休息期暂停即标记该次休息已结束；`Working → Resting` 自动回溯 30 秒从工作时长扣减并计入休息，保持时间守恒。
+- 扩展 `SessionMonitor` 同时监听 `PowerModeChanged`（休眠/唤醒）与远程会话断开事件。
+- 重构边缘覆盖层渲染管线：动画帧率调整为 15 FPS（66ms）以符合低功耗红线；主副屏共享单调 `Stopwatch` 相位纪元消除每秒脉冲重置并保证同相呼吸；引入 1D premultiplied BGRA LUT 与 `SourceConstantAlpha` 零像素重绘快速路径；复用内存 DC 并在隐藏时释放 DIB 与重顶定时器。
+- 优化多屏与角落交互：250ms 实时检测光标跨屏同步副屏呼吸、副屏独立全屏抑制、禁用或主控屏晋升时回收多余副屏窗口；`CornerTriggerService` 脱离 WPF 类型依赖并校验上下界消除左侧/上方副屏负坐标误触；先推进状态机再读取进度消除 1 拍滞后；`CornerIndicatorWindow` 与 `ToastWindow` 统一改用物理像素定位与 `TranslateTransform` 动画。
+- 加固配置、表达式、本地化与崩溃恢复：`SettingsStore` 使用 `UnsafeRelaxedJsonEscaping` 消除 `\u002B` 转义并支持 `.tmp` 原子写与损坏 `.bak` 备份；`ExpressionEvaluator` 增加最大长度与递归深度限制；`LocalizationService` 增加路径遍历防护与格式异常兜底；`App.xaml.cs` 引入 UI 异常短窗熔断器；`CrashLogger` 滚动保留 30 份、`CrashRecoveryService` 有界读取单文件上限 64KB。
+- 全解清零编译器警告并在 CI（`build.yml`、`release.yml`）与 `scripts/build-release.ps1` 中强制 `-warnaserror`、发布前单元测试、Tag 与版本元数据一致性以及便携产物洁净度门禁。
+- 整理仓库文档与脚本目录结构：将 `ARCHITECTURE.md`、`STATE_MACHINE.md`、`USER_GUIDE.md`、`design.md` 统一收拢至 `docs/`（其中 `design.md` 重命名为 `docs/DESIGN.md`）；在 `AGENTS.md` 中确立文档单一事实源（SSOT）与编写规矩；新增 `scripts/build.ps1` 统一替代根目录遗留的批处理脚本；补全 `.gitignore` 对 `.workbuddy/`、`temp/` 与 `docs/screenshots/local/` 的排除规则；全量校准文档与双语 `help.body`。
 
 ### Removed
 
+- 彻底移除未接线且不再需要的声音提醒（`SoundService`）、全屏任务栏闪烁回退（`FullscreenFallbackOrchestrator` 与 `Win32Native.FlashWindowEx`）与自动切换倒计时（`PendingTransition` / `AutoTransitionCountdownSeconds`）及其对应配置项与 22 个失效语言键。
 - 退役过时的 `implementation.md` 与根目录 `#build-debug.bat`、`#build-release.bat`。
 
 ### Fixed
 
+- 修复 `MainWindow` 进度环轨道与进度弧 30px 错位、`ApplySettings` 保存提示被立即覆盖、隐藏到托盘仍每秒重绘 UI 与托盘菜单重建句柄泄漏。
+- 修复 `CrashRecoveryWindow` 双层嵌套 `ScrollViewer` 滚轮冲突与硬编码中文详情字段；修复 `SettingsWindow` 外接主控屏离线时下拉框变空；修复 `AboutWindow` 非法 URI 未校验与频繁 `MessageBox` 打断。
+- 修复 `DisplayTargetService.IsFullscreenForeground` 将桌面/任务栏外壳误判为全屏应用及无显示器时越界崩溃；修复 `RemoteInputFilterService` 未释放 `Process` 句柄与高频跨进程查询。
+- 修复 `Win32Native.TryGetIdleDuration` 32 位时间戳回绕与负向抖动问题；修复 `EdgeOverlayPixelRenderer` 窄屏进度条负坐标越界与上下/左右镜像 1px 不对称。
 - 便携包不再混入 `ElasticBreath.Rendering.pdb`:`ElasticBreath.Rendering` 改为 `DebugType=embedded`,调试符号内嵌进程序集,发布目录不再多出一份独立的 PDB 文件。
 - 修正文档中的可执行文件名:README 与 Release 说明原写作 `ElasticBreath.exe`,实际发布产物为 `ElasticBreath.App.exe`(与 USER_GUIDE 保持一致)。
 

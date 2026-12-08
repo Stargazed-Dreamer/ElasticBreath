@@ -1,9 +1,9 @@
-﻿<#
+<#
 .SYNOPSIS
     ElasticBreath 展示用截图生成脚本。
 
 .DESCRIPTION
-    调用 ElasticBreath.DemoRenderer 离线生成 6 种状态 PNG、顶部进度条五联对比 PNG、
+    调用 ElasticBreath.DemoRenderer 离线生成 6 种状态 PNG、顶部进度条六联对比 PNG、
     以及 Warning 脉冲 GIF。复用与实机 Layered Window 相同的渲染核心，像素级一致。
     背景默认为合成渐变壁纸；可通过 -Bg 指定自定义背景图测试不同壁纸下的效果。
     自定义背景的输出文件名会追加 --<basename> 后缀，不会覆盖默认版本，便于多图对比。
@@ -22,15 +22,15 @@
     # 用合成渐变壁纸生成默认截图
 
 .EXAMPLE
-    .\scripts\render-demo.ps1 -Bg D:\wallpapers\1.jpg
-    # 用自定义背景图生成，输出文件名带 --1 后缀
+    .\scripts\render-demo.ps1 -Bg .\wallpaper.jpg
+    # 用自定义背景图生成，输出文件名带 --wallpaper 后缀
 
 .EXAMPLE
-    .\scripts\render-demo.ps1 -Bg "D:\my photo.jpg" -Out D:\out
+    .\scripts\render-demo.ps1 -Bg ".\my photo.jpg" -Out .\out
     # 文件名带空格的背景图 + 自定义输出目录
 
 .EXAMPLE
-    Get-ChildItem D:\bg\*.jpg | ForEach-Object { .\scripts\render-demo.ps1 -Bg $_.FullName -NoBuild }
+    Get-ChildItem .\wallpapers\*.jpg | ForEach-Object { .\scripts\render-demo.ps1 -Bg $_.FullName -NoBuild }
     # 批量测试多张背景图（首次请去掉 -NoBuild 以构建一次）
 #>
 

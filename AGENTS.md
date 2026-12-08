@@ -79,12 +79,12 @@ public interface IInputMonitor { /* ... */ }
 internal sealed class WindowsInputMonitor : IInputMonitor { /* ... */ }
 ```
 
-待抽象的现有边界（参考 `docs/ARCHITECTURE.md` §11 技术债）：
-- `IInputMonitor`（系统空闲时间、光标位置）
-- `IDisplayTargetService`（多屏枚举、全屏前台检测）
-- `ISessionMonitor`（锁屏/解锁事件）
-- `ITrayIcon`（系统托盘，替代 WinForms `NotifyIcon`）
-- `IOverlayWindow`（分层窗口渲染，替代 `UpdateLayeredWindow`）
+已抽象与待抽象的平台边界（参考 `docs/ARCHITECTURE.md` §7 技术债）：
+- `IInputMonitor`（系统空闲时间采样，**已抽象**）
+- `ISessionMonitor`（锁屏/休眠/会话事件，**已抽象**）
+- `IDisplayTargetService`（多屏枚举、全屏前台检测，待跨平台时抽象）
+- `ITrayIcon`（系统托盘，已收口至 `TrayIconController`，待跨平台时抽象）
+- `IOverlayWindow`（分层窗口渲染，待跨平台时抽象）
 
 在接口存在前，**禁止**在 UI 层直接调用上述能力的 Win32/WinForms API；应先抽接口再使用。
 
@@ -106,8 +106,8 @@ internal sealed class WindowsInputMonitor : IInputMonitor { /* ... */ }
 
 - `Domain/*`（`ElasticBreathSettings`、`ElasticBreathState`、`EngineSnapshot`）
 - `ElasticBreath.Rendering/*`（`EdgeOverlayPixelRenderer.cs` 等，目标框架 `net8.0`，已被主项目与离线截图工具共用，是跨平台渲染核心）
-- `Services/BreathEngine.cs`（除 `DispatcherTimer` 外不得新增 WPF 依赖；理想状态是替换为 `System.Threading.Timer`）
-- `Services/AppMetaService.cs`、`Services/ExpressionEvaluator.cs`、`Services/LocalizationService.cs`、`Services/SettingsStore.cs`、`Services/CrashLogger.cs`、`Services/CrashRecoveryService.cs`、`Services/CornerTriggerService.cs`
+- `Services/BreathEngine.cs`（已彻底去除 `DispatcherTimer`，纯 `net8.0` + `TimeProvider` 驱动，禁止重新引入 WPF 依赖）
+- `Services/SnapshotViewMapper.cs`、`Services/AppMetaService.cs`、`Services/ExpressionEvaluator.cs`、`Services/LocalizationService.cs`、`Services/SettingsStore.cs`、`Services/CrashLogger.cs`、`Services/CrashRecoveryService.cs`、`Services/CornerTriggerService.cs`
 - 全部 `ElasticBreath.Tests/*`
 
 这些是未来跨平台移植时可直接复用的资产，**任何向其注入平台耦合的改动都应被 PR 拒绝**。如需时间源，使用可注入的 `Func<DateTime>` 或 `TimeProvider`；如需定时器，使用接口注入而非直接 `new DispatcherTimer()`。
@@ -136,7 +136,7 @@ internal sealed class WindowsInputMonitor : IInputMonitor { /* ... */ }
 - 分层：`Domain`（纯数据/规则）→ `Services`（业务逻辑 + 抽象接口）→ `UI`（WPF 渲染）→ `Interop`（Win32 单一表面）。新文件按此归类，不得跨层循环依赖。
 - 不可变快照：状态经 `EngineSnapshot` 单向流出，UI 不得回写状态字段；新状态字段加在 `EngineSnapshot` 上，由 `BreathEngine` 在 Tick 末构造。
 - 异常守卫：所有未捕获异常经 `App.xaml.cs` 三层守卫落盘到 `CrashLogger`，**不得**在业务代码中 `throw` 后无人接管；新增异步代码须确保 `UnobservedTaskException` 可观测。
-- MainWindow god-class 是已知技术债（见 `docs/ARCHITECTURE.md` §11）。新增服务组合逻辑优先考虑独立 Service 类，不要继续往 `MainWindow.xaml.cs` 堆叠。
+- 保持 `MainWindow.xaml.cs` 轻量化：视图映射、覆盖层协调与系统托盘已拆分至 `SnapshotViewMapper`、`OverlayCoordinator`、`TrayIconController`，新增服务组合逻辑继续按独立 Service/UI 控制器归类，不得重新堆叠回 `MainWindow.xaml.cs`。
 
 ---
 
@@ -199,7 +199,7 @@ internal sealed class WindowsInputMonitor : IInputMonitor { /* ... */ }
 
 | 改动类型 | 需同步的文档 |
 |---|---|
-| 新增/修改/删除 Win32 P/Invoke | `SECURITY.md`、`docs/ARCHITECTURE.md` §2.4 & §5 |
+| 新增/修改/删除 Win32 P/Invoke | `SECURITY.md`、`docs/ARCHITECTURE.md` §2.4 & §4 |
 | 状态机转换规则变化 | `docs/STATE_MACHINE.md`、`docs/DESIGN.md`（状态标签） |
 | 新增/修改/删除设置字段 | `docs/USER_GUIDE.md`、`ElasticBreathSettings.Sanitize`、`zh-CN.json` 与 `en-US.json` |
 | 新增/删除 i18n 键或前缀 | `docs/i18n.md`、`zh-CN.json` 与 `en-US.json` 对称同步 |
@@ -217,9 +217,9 @@ internal sealed class WindowsInputMonitor : IInputMonitor { /* ... */ }
 
 - **不要**主动创建新的 `.md` 文档除非用户明确要求；优先更新现有文档。
 - **不要**在源码中添加"由 AI 生成"之类的注释或提交信息，也不要生成方法体内的 `/// <summary>` 或逐行翻译式废话注释。
-- **不要**为提升"工程质量"而引入 DI 容器、MVVM 框架、日志框架等大改动；优先低复杂度、高收益的轻量结构拆分，重大重构需先写入 `docs/ARCHITECTURE.md` §11 并征得维护者确认。
+- **不要**为提升"工程质量"而引入 DI 容器、MVVM 框架、日志框架等大改动；优先低复杂度、高收益的轻量结构拆分，重大重构需先写入 `docs/ARCHITECTURE.md` §7 并征得维护者确认。
 - **不要**把 `Win32Native.cs` 中的 P/Invoke 内联到调用方"为了少一层跳转"；单一表面是规则不是建议。
-- **修改 `EdgeOverlayPixelRenderer` 或任何 Layered Window 像素写入路径前，必读 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §5.4。** `UpdateLayeredWindow` 用 `AC_SRC_ALPHA`（premultiplied）模式，像素缓冲的 RGB 必须乘以 `alpha/255`；若写成 straight alpha，实机会出现"渐变消失、透明度一样"的 bug（而离线 `DemoRenderer` 截图却正常，极具迷惑性）。`DemoRenderer.CompositeOnto` 必须同步保持 premultiplied over 语义。
+- **修改 `EdgeOverlayPixelRenderer` 或任何 Layered Window 像素写入路径前，必读 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §4.2。** `UpdateLayeredWindow` 用 `AC_SRC_ALPHA`（premultiplied）模式，像素缓冲的 RGB 必须乘以 `alpha/255`；若写成 straight alpha，实机会出现"渐变消失、透明度一样"的 bug（而离线 `DemoRenderer` 截图却正常，极具迷惑性）。`DemoRenderer.CompositeOnto` 必须同步保持 premultiplied over 语义。
 - 修改 `Services` 层时，若不确定是否引入平台耦合，先 grep 文件中是否已存在 `System.Windows`/`System.Drawing`/`Microsoft.Win32`/`ElasticBreath.App.Interop` using；若不存在，新增即违规。
 - 涉及个人信息的占位值（邮箱、姓名、路径）一律使用本文件 §1.5 列出的通用形式，不要"编造一个看起来真实的"示例。
 - 提交前自查：`git diff` 与 `git status` 中是否出现个人路径、个人邮箱、内网 IP、AI 辅助痕迹、`Console.WriteLine` 调试残留、`.lnk`/`.user`/`.workbuddy/`/`temp/` 等开发机产物。如有，停止提交并修正。

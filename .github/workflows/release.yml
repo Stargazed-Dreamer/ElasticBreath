@@ -20,12 +20,59 @@ jobs:
           # 用 8.0.x 跟踪最新 8.0 补丁版本；固定 8.0.0 会因该 SDK 已下架导致 404
           dotnet-version: 8.0.x
 
+      - name: Verify tag matches version metadata
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tagVersion = '${{ github.ref_name }}' -replace '^v', ''
+          $csproj = Get-Content -Raw 'ElasticBreath.App/ElasticBreath.App.csproj'
+          if ($csproj -notmatch '<Version>([^<]+)</Version>') {
+            throw 'Missing <Version> in ElasticBreath.App.csproj'
+          }
+          $csprojVersion = $Matches[1].Trim()
+          $meta = Get-Content -Raw 'ElasticBreath.App/app.meta.json' | ConvertFrom-Json
+          $metaVersion = $meta.version.Trim()
+
+          if ($tagVersion -ne $csprojVersion -or $tagVersion -ne $metaVersion) {
+            throw "Version mismatch: tag=$tagVersion, csproj=$csprojVersion, app.meta.json=$metaVersion"
+          }
+          Write-Host "Version verified: $tagVersion"
+
+      - name: Build & Test
+        run: |
+          dotnet build ElasticBreath.sln --configuration Release -warnaserror
+          dotnet test ElasticBreath.sln --configuration Release --no-build --verbosity normal
+
       - name: Publish portable
-        run: dotnet publish ElasticBreath.App/ElasticBreath.App.csproj -c Release -p:PublishProfile=Portable -o ./publish
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (Test-Path ./publish) { Remove-Item ./publish -Recurse -Force }
+          dotnet publish ElasticBreath.App/ElasticBreath.App.csproj -c Release -p:PublishProfile=Portable -o ./publish
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)" }
 
       - name: Verify publish output
         shell: pwsh
-        run: Get-ChildItem -Path ./publish -Recurse | Select-Object FullName
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-ChildItem -Path ./publish -Recurse | Select-Object FullName
+
+          $required = @(
+            'ElasticBreath.App.exe',
+            'app.meta.json',
+            'i18n/zh-CN.json',
+            'i18n/en-US.json',
+            'Resource/icon.ico'
+          )
+          foreach ($rel in $required) {
+            $path = Join-Path ./publish $rel
+            if (-not (Test-Path $path)) { throw "Missing required portable file: $rel" }
+          }
+
+          $forbidden = @(Get-ChildItem -Path ./publish -Recurse -File | Where-Object { $_.Extension -in '.pdb', '.dll' })
+          if ($forbidden.Count -gt 0) {
+            throw "Unexpected .pdb/.dll files in portable publish output: $($forbidden.Name -join ', ')"
+          }
 
       - name: Zip publish output
         shell: pwsh
