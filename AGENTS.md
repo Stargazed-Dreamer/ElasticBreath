@@ -3,11 +3,13 @@
 本文件面向人类贡献者与 AI 编程助手，列出维护 ElasticBreath 时必须遵守的硬性规则。新增提交、PR 或自动生成代码前，请先通读本文件。
 
 相关上下文文档：
-- 架构与技术债：[`ARCHITECTURE.md`](ARCHITECTURE.md)
+- 架构与技术债：[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- 状态机（当前实现）：[`docs/STATE_MACHINE.md`](docs/STATE_MACHINE.md)
+- 产品设计与路线图：[`docs/DESIGN.md`](docs/DESIGN.md)
+- 用户手册：[`docs/USER_GUIDE.md`](docs/USER_GUIDE.md)
+- 国际化规范：[`docs/i18n.md`](docs/i18n.md)
 - 安全与隐私：[`SECURITY.md`](SECURITY.md)
-- 状态机：[`STATE_MACHINE.md`](STATE_MACHINE.md)
 - 贡献流程：[`CONTRIBUTING.md`](CONTRIBUTING.md)
-- 设计意图：[`design.md`](design.md)
 
 ---
 
@@ -17,13 +19,13 @@ ElasticBreath 定位为本地运行、零遥测的隐私优先工具。源码、
 
 ### 1.1 禁止入库的内容
 
-下列内容不得进入版本库。已通过 `.gitignore` 排除的（如 `todo.txt`、`bin/`、`obj/`、`config/settings.json`、`crash/`）**不得 unignore**；新增开发机产物应加入 `.gitignore` 而非提交，也无需删除既有文件——用 ignore 控制即可。
+下列内容不得进入版本库。已通过 `.gitignore` 排除的（如 `todo.txt`、`temp/`、`.workbuddy/`、`bin/`、`obj/`、`config/settings.json`、`crash/`）**不得 unignore**；新增开发机产物应加入 `.gitignore` 而非提交，也无需删除既有文件——用 ignore 控制即可。
 
 - **他人**的个人信息：他人真实姓名、邮箱、电话、QQ/微信、GitHub 用户名等。未经本人同意不得在仓库中具名。
 - 维护者**非项目用途**的敏感数据：个人手机号、私人邮箱（非项目联系渠道）、个人服务器地址、个人域名解析记录等。
-- 开发机绝对路径（如 `C:\Users\<某人>\`、`F:\codex\...`、`/home/<某人>/`）。所有路径必须为相对路径，或通过 `Path.GetTempPath()` / `AppContext.BaseDirectory` 在运行时拼接。
+- 开发机绝对路径（如 `C:\Users\<某人>\`、`D:\Projects\<某目录>\`、`/home/<某人>/`）。所有路径必须为相对路径，或通过 `Path.GetTempPath()` / `AppContext.BaseDirectory` 在运行时拼接。
 - 任何 API key、token、密码、证书、签名密钥。
-- 开发机私有产物：`*.lnk`、`*.url`、`*.user`、`*.suo`、IDE 缓存、私人 TODO 备忘（`todo.txt`）。
+- 开发机私有产物：`*.lnk`、`*.url`、`*.user`、`*.suo`、IDE 缓存、AI 助手本地记忆目录（`.workbuddy/`）、临时工作目录（`temp/`）、私人 TODO 备忘（`todo.txt`）。
 - 崩溃日志、运行时生成的 `config/settings.json`、`crash/` 目录内容。
 
 > 说明：维护者本人的项目署名（GitHub handle `Stargazed-Dreamer`）不在此列，见 §1.2。
@@ -77,11 +79,10 @@ public interface IInputMonitor { /* ... */ }
 internal sealed class WindowsInputMonitor : IInputMonitor { /* ... */ }
 ```
 
-待抽象的现有边界（参考 `ARCHITECTURE.md` §11 技术债）：
+待抽象的现有边界（参考 `docs/ARCHITECTURE.md` §11 技术债）：
 - `IInputMonitor`（系统空闲时间、光标位置）
 - `IDisplayTargetService`（多屏枚举、全屏前台检测）
 - `ISessionMonitor`（锁屏/解锁事件）
-- `ISoundPlayer`（PCM 播放，替代 `System.Media.SoundPlayer`）
 - `ITrayIcon`（系统托盘，替代 WinForms `NotifyIcon`）
 - `IOverlayWindow`（分层窗口渲染，替代 `UpdateLayeredWindow`）
 
@@ -106,10 +107,10 @@ internal sealed class WindowsInputMonitor : IInputMonitor { /* ... */ }
 - `Domain/*`（`ElasticBreathSettings`、`ElasticBreathState`、`EngineSnapshot`）
 - `ElasticBreath.Rendering/*`（`EdgeOverlayPixelRenderer.cs` 等，目标框架 `net8.0`，已被主项目与离线截图工具共用，是跨平台渲染核心）
 - `Services/BreathEngine.cs`（除 `DispatcherTimer` 外不得新增 WPF 依赖；理想状态是替换为 `System.Threading.Timer`）
-- `Services/PostponeService.cs`、`Services/ExpressionEvaluator.cs`、`Services/LocalizationService.cs`、`Services/SettingsStore.cs`、`Services/CrashLogger.cs`、`Services/CrashRecoveryService.cs`、`Services/CornerTriggerService.cs`
+- `Services/AppMetaService.cs`、`Services/ExpressionEvaluator.cs`、`Services/LocalizationService.cs`、`Services/SettingsStore.cs`、`Services/CrashLogger.cs`、`Services/CrashRecoveryService.cs`、`Services/CornerTriggerService.cs`
 - 全部 `ElasticBreath.Tests/*`
 
-这些是未来跨平台移植时可直接复用的资产，**任何向其注入平台耦合的改动都应被 PR 拒绝**。如需时间源，使用可注入的 `Func<DateTime>`（参考 `PostponeService`）；如需定时器，使用接口注入而非直接 `new DispatcherTimer()`。
+这些是未来跨平台移植时可直接复用的资产，**任何向其注入平台耦合的改动都应被 PR 拒绝**。如需时间源，使用可注入的 `Func<DateTime>` 或 `TimeProvider`；如需定时器，使用接口注入而非直接 `new DispatcherTimer()`。
 
 ### 2.6 条件编译与运行时分支
 
@@ -135,35 +136,78 @@ internal sealed class WindowsInputMonitor : IInputMonitor { /* ... */ }
 - 分层：`Domain`（纯数据/规则）→ `Services`（业务逻辑 + 抽象接口）→ `UI`（WPF 渲染）→ `Interop`（Win32 单一表面）。新文件按此归类，不得跨层循环依赖。
 - 不可变快照：状态经 `EngineSnapshot` 单向流出，UI 不得回写状态字段；新状态字段加在 `EngineSnapshot` 上，由 `BreathEngine` 在 Tick 末构造。
 - 异常守卫：所有未捕获异常经 `App.xaml.cs` 三层守卫落盘到 `CrashLogger`，**不得**在业务代码中 `throw` 后无人接管；新增异步代码须确保 `UnobservedTaskException` 可观测。
-- MainWindow god-class 是已知技术债（见 `ARCHITECTURE.md` §11）。新增服务组合逻辑优先考虑独立 Service 类，不要继续往 `MainWindow.xaml.cs` 堆叠。
+- MainWindow god-class 是已知技术债（见 `docs/ARCHITECTURE.md` §11）。新增服务组合逻辑优先考虑独立 Service 类，不要继续往 `MainWindow.xaml.cs` 堆叠。
 
 ---
 
 ## 四、测试与质量门禁
 
 - 所有 `Services/` 与 `Domain/` 的行为改动须有对应单元测试（xUnit，位于 `ElasticBreath.Tests/`）。
-- 测试不得依赖 Win32/WPF/WinForms；涉及时间的逻辑用可注入 `Func<DateTime>` 推进虚拟时钟（参考 `PostponeServiceTests`）。
-- 涉及状态机的改动需更新 `STATE_MACHINE.md` 中的转换表。
+- 测试不得依赖 Win32/WPF/WinForms；涉及时间的逻辑应使用可注入时钟推进虚拟时间，避免在单元测试里使用 `Thread.Sleep`。
+- 涉及状态机的改动需更新 `docs/STATE_MACHINE.md` 中的转换规则。
 - 涉及设置的改动需更新 `ElasticBreathSettings.Sanitize()` 与对应字段 min/max 常量，并在 `SettingsSanitizeTests` 中补充边界用例。
 - 表达式配置字段（支持 `35*60` 这种写法）须经 `ExpressionEvaluator.TryEvaluate` 求值，并在 `SettingsStore` 中保留原文往返；新增此类字段需同步更新 `SettingsWindow` 的实时校验。
-- CI（`.github/workflows/build.yml`）会在每个 PR 上跑 `dotnet test`，本地提交前请运行 `dotnet build` 与 `dotnet test` 确保通过。
+- CI（`.github/workflows/build.yml`）会在每个 PR 上跑 `dotnet test`，本地提交前请运行 `dotnet build` 与 `dotnet test`（或 `./scripts/build.ps1 -Test`）确保通过。
 
 ---
 
-## 五、文档同步清单
+## 五、文档体系与编写规范
+
+为避免多份文档重复记录同一事实导致严重漂移，所有文档编写与维护必须遵守以下硬规矩。
+
+### 5.1 目录结构与文件归属
+
+- **根目录**：只放 GitHub 与工具链约定文件——`README.md`、`LICENSE`、`CHANGELOG.md`、`CONTRIBUTING.md`、`SECURITY.md`、`AGENTS.md`，以及解决方案/构建配置文件。**禁止**在根目录堆放项目设计文档、临时草稿或 `.bat` 构建脚本。
+- **`docs/` 目录**：存放所有项目文档与正式展示图，目录层级**不超过 2 级**（`docs/*.md` 与 `docs/screenshots/*`）。
+  - 正式展示截图与本地展示原图统一收口在 `docs/screenshots/`（本地留档原图放 `docs/screenshots/local/`，由 `.gitignore` 排除，不散落在 `docs/` 根目录）。
+- **`scripts/` 目录**：统一存放 PowerShell 构建与工具脚本（`build.ps1`、`build-release.ps1`、`render-demo.ps1`）。
+- **`temp/` 目录**：本地临时诊断日志、草稿、实验截图统一放进 `temp/`（已由 `.gitignore` 整目录排除），严禁散落在根目录或 `docs/` 中。
+
+### 5.2 单一事实源（SSOT）分工矩阵
+
+每类信息只允许在**唯一权威文档**中详写，其他文档一律使用相对链接引用，**严禁**整段拷贝状态机规则、设置默认值表或架构清单：
+
+| 文档 | 唯一负责的事实（SSOT） | 明确不负责的内容 |
+|---|---|---|
+| [`README.md`](README.md) | 项目定位、已验证的核心价值、展示截图、安装与快速开始、文档导航 | 不写完整设置表、状态机细节、未实现/已移除功能 |
+| [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md) | 面向最终用户的操作指南与当前生效配置项（应用内 `i18n/*.json` 的 `help.body` 视为其精简镜像） | 不写未实现构想、已移除功能或内部 Win32 实现细节 |
+| [`docs/STATE_MACHINE.md`](docs/STATE_MACHINE.md) | **当前代码实际实现**的状态机规则与转换表 | 不写尚未落地的规划（规划统一写进 `docs/DESIGN.md`） |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 分层架构、渲染/DPI/premultiplied alpha 避坑红线、性能边界、技术债清单 | 不充当产品规格书，不重复整张设置说明表 |
+| [`docs/DESIGN.md`](docs/DESIGN.md) | 产品愿景、核心设计原则、目标规格与演进路线图 | 必须显式标注状态，不得把设想冒充为现状 |
+| [`docs/i18n.md`](docs/i18n.md) | 语言包结构、键命名约定与新增语言包校验流程 | 不硬编码易过时的精确键总数 |
+| [`SECURITY.md`](SECURITY.md) | 隐私边界、数据收集声明、Win32 P/Invoke 边界、漏洞上报分流 | 不硬编码具体旧版本号 |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | 环境搭建、代码/提交规范、PR 与 Issue 模板要求 | 不重复维护设计文档或硬编码当前版本号 |
+| [`CHANGELOG.md`](CHANGELOG.md) | 严格按真实版本切分的用户/工程显著变更 | 不把跨版本或历史基线条目混进后续小版本段落 |
+| [`AGENTS.md`](AGENTS.md) | 隐私、平台解耦、架构、测试、文档与 AI 协作硬规则 | 不重复描述具体功能用法 |
+
+### 5.3 写文档的硬规矩
+
+1. **禁止把“设想”写成“现状”**：`README.md`、`docs/USER_GUIDE.md`、应用内 `help.body` 与 `docs/STATE_MACHINE.md` 只能描述**当前代码真实生效**的行为；若某功能存在已知缺口或待移除状态，须如实说明或移除虚假宣传。
+2. **设计文档必须带状态标签**：`docs/DESIGN.md` 中的每项重要特性或路线图条目，必须使用统一状态标签：`[已实现]` / `[部分实现]` / `[待新增]` / `[待重构]` / `[待移除]` / `[已移除]` / `[暂不计划]`。
+3. **禁止硬编码易腐数字**：正文中不得写死容易过时的数字，包括：
+   - 分散在多处文档中的当前版本号（统一指向 `app.meta.json` / 应用内“关于”窗口 / Releases 页面）；
+   - 精确的文件行数（如“793 行”）、测试总条数或 i18n 精确键总数（如“132 个键”），改以基准文件与自动化测试校验为准。
+4. **语言与格式统一**：正式文档以简体中文为主（`i18n` 语言包与 Release 说明双语除外）；跨文档引用统一使用相对路径 Markdown 链接。
+5. **代码注释红线**：
+   - 仅对类型、公开/重要成员以及**非显而易见的意图或约束**编写简体中文 XML/行内注释；
+   - **严禁**在方法体内部编写 `/// <summary>` 注释；
+   - **严禁**为显而易见的语句（如 `if (x == null) return;`、`i++`）添加流水账式逐行翻译注释。
+
+### 5.4 文档同步清单（提交前门禁）
 
 提交涉及以下方面时，必须同步更新对应文档，避免文档与代码漂移：
 
 | 改动类型 | 需同步的文档 |
 |---|---|
-| 新增/修改 Win32 P/Invoke | `SECURITY.md`、`ARCHITECTURE.md` §7 |
-| 状态机转换规则 | `STATE_MACHINE.md` |
-| 新增设置字段 | `USER_GUIDE.md`、`ElasticBreathSettings.Sanitize`、i18n 语言包 |
-| 新增 i18n 键 | `docs/i18n.md`、`zh-CN.json` 与 `en-US.json` 同步 |
-| 架构/技术债变化 | `ARCHITECTURE.md` §11 |
-| 用户可见行为变化 | `CHANGELOG.md`（Keep a Changelog 格式） |
+| 新增/修改/删除 Win32 P/Invoke | `SECURITY.md`、`docs/ARCHITECTURE.md` §2.4 & §5 |
+| 状态机转换规则变化 | `docs/STATE_MACHINE.md`、`docs/DESIGN.md`（状态标签） |
+| 新增/修改/删除设置字段 | `docs/USER_GUIDE.md`、`ElasticBreathSettings.Sanitize`、`zh-CN.json` 与 `en-US.json` |
+| 新增/删除 i18n 键或前缀 | `docs/i18n.md`、`zh-CN.json` 与 `en-US.json` 对称同步 |
+| 用户可见交互/行为变化 | `docs/USER_GUIDE.md`、应用内 `help.body`（双语）、`README.md`（若涉及核心特性）、`CHANGELOG.md` |
+| 架构/渲染/技术债变化 | `docs/ARCHITECTURE.md`（同步核销已解决技术债） |
+| 产品路线图/功能取舍变化 | `docs/DESIGN.md`（更新状态标签） |
 | 隐私/数据收集边界变化 | `SECURITY.md` |
-| 维护规则变化 | 本文件（`AGENTS.md`） |
+| 维护规则或文档规范变化 | 本文件（`AGENTS.md`） |
 
 ---
 
@@ -172,10 +216,10 @@ internal sealed class WindowsInputMonitor : IInputMonitor { /* ... */ }
 面向 AI 编程助手（含本文件的主要读者）的额外约束：
 
 - **不要**主动创建新的 `.md` 文档除非用户明确要求；优先更新现有文档。
-- **不要**在源码中添加"由 AI 生成"之类的注释或提交信息。
-- **不要**为提升"工程质量"而引入 DI 容器、MVVM 框架、日志框架等大改动；这类重构需先在 Issue 中讨论并写入 `ARCHITECTURE.md` §11 技术债清单。
+- **不要**在源码中添加"由 AI 生成"之类的注释或提交信息，也不要生成方法体内的 `/// <summary>` 或逐行翻译式废话注释。
+- **不要**为提升"工程质量"而引入 DI 容器、MVVM 框架、日志框架等大改动；优先低复杂度、高收益的轻量结构拆分，重大重构需先写入 `docs/ARCHITECTURE.md` §11 并征得维护者确认。
 - **不要**把 `Win32Native.cs` 中的 P/Invoke 内联到调用方"为了少一层跳转"；单一表面是规则不是建议。
-- **修改 `EdgeOverlayPixelRenderer` 或任何 Layered Window 像素写入路径前，必读 [`ARCHITECTURE.md`](ARCHITECTURE.md) §5.4。** `UpdateLayeredWindow` 用 `AC_SRC_ALPHA`（premultiplied）模式，像素缓冲的 RGB 必须乘以 `alpha/255`；若写成 straight alpha，实机会出现"渐变消失、透明度一样"的 bug（而离线 `DemoRenderer` 截图却正常，极具迷惑性）。`DemoRenderer.CompositeOnto` 必须同步保持 premultiplied over 语义。
+- **修改 `EdgeOverlayPixelRenderer` 或任何 Layered Window 像素写入路径前，必读 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §5.4。** `UpdateLayeredWindow` 用 `AC_SRC_ALPHA`（premultiplied）模式，像素缓冲的 RGB 必须乘以 `alpha/255`；若写成 straight alpha，实机会出现"渐变消失、透明度一样"的 bug（而离线 `DemoRenderer` 截图却正常，极具迷惑性）。`DemoRenderer.CompositeOnto` 必须同步保持 premultiplied over 语义。
 - 修改 `Services` 层时，若不确定是否引入平台耦合，先 grep 文件中是否已存在 `System.Windows`/`System.Drawing`/`Microsoft.Win32`/`ElasticBreath.App.Interop` using；若不存在，新增即违规。
 - 涉及个人信息的占位值（邮箱、姓名、路径）一律使用本文件 §1.5 列出的通用形式，不要"编造一个看起来真实的"示例。
-- 提交前自查：`git diff` 中是否出现个人路径、个人邮箱、AI 辅助痕迹、`Console.WriteLine` 调试残留、`.lnk`/`.user` 等开发机产物。如有，停止提交并修正。
+- 提交前自查：`git diff` 与 `git status` 中是否出现个人路径、个人邮箱、内网 IP、AI 辅助痕迹、`Console.WriteLine` 调试残留、`.lnk`/`.user`/`.workbuddy/`/`temp/` 等开发机产物。如有，停止提交并修正。

@@ -4,11 +4,12 @@
 
 ## 贡献指南概述
 
-本项目以简体中文为主要工作语言,代码、文档与提交信息均优先使用中文。在开始任何改动前,建议先阅读以下文档以了解整体设计:
+本项目以简体中文为主要工作语言,代码、文档与提交信息均优先使用中文。在开始任何改动前,建议先阅读以下文档以了解整体设计与维护规则:
 
-- `STATE_MACHINE.md`、`design.md`、`implementation.md`:状态机与整体设计说明
-- `docs/i18n.md`:国际化语言包扩展指南
-- `CHANGELOG.md`:版本演进记录
+- [`AGENTS.md`](./AGENTS.md):维护硬规则、隐私与平台解耦要求、文档编写规范
+- [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)、[`docs/STATE_MACHINE.md`](./docs/STATE_MACHINE.md)、[`docs/DESIGN.md`](./docs/DESIGN.md):架构、当前状态机与设计路线图
+- [`docs/USER_GUIDE.md`](./docs/USER_GUIDE.md)、[`docs/i18n.md`](./docs/i18n.md):用户手册与国际化语言包扩展指南
+- [`CHANGELOG.md`](./CHANGELOG.md):版本演进记录
 
 ## 开发环境准备
 
@@ -29,11 +30,11 @@
 
 2. 还原依赖并构建,验证本地环境可用:
 
-   ```bash
-   dotnet build ElasticBreath.sln
+   ```powershell
+   ./scripts/build.ps1 -Test
    ```
 
-   若构建成功且无 error,则环境就绪。当前 `TreatWarningsAsErrors` 为 `false`,警告不会中断构建,但仍应尽量消除警告。
+   或直接使用 `dotnet build ElasticBreath.sln` 与 `dotnet test ElasticBreath.sln`。若构建成功且测试全部通过,则环境就绪。当前 `TreatWarningsAsErrors` 为 `false`,警告不会中断构建,但仍应尽量消除警告。
 
 3. (可选)生成可移植发布包以验证发布流程:
 
@@ -129,7 +130,7 @@ perf: 降低轮询监视器在空闲时的 CPU 占用
 
 提交 Bug 报告或功能建议时,请尽量包含以下信息,以便快速定位:
 
-- **版本**:从 `ElasticBreath.App/ElasticBreath.App.csproj` 中读取的版本号(当前为 `0.9.0`)。
+- **版本**:在应用内“关于”窗口中点击“复制版本信息”获取(或从 `ElasticBreath.App/app.meta.json` / `ElasticBreath.App.csproj` 读取)。
 - **操作系统**:Windows 版本(如 Windows 11 23H2)与显示缩放比例。
 - **重现步骤**:最小可复现的操作序列,逐步说明。
 - **预期行为**:你期望发生什么。

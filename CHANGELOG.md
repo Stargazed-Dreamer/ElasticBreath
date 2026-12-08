@@ -6,6 +6,15 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 整理仓库文档与脚本目录结构：将 `ARCHITECTURE.md`、`STATE_MACHINE.md`、`USER_GUIDE.md`、`design.md` 统一收拢至 `docs/`（其中 `design.md` 重命名为 `docs/DESIGN.md`）；在 `AGENTS.md` 中确立文档单一事实源（SSOT）与编写规矩；新增 `scripts/build.ps1` 统一替代根目录遗留的批处理脚本；补全 `.gitignore` 对 `.workbuddy/`、`temp/` 与 `docs/screenshots/local/` 的排除规则。
+- 校准全仓文档与链接，移除过时的已删功能说明与硬编码版本号/键数/行数，并在 `docs/DESIGN.md` 明确各特性演进状态标签。
+
+### Removed
+
+- 退役过时的 `implementation.md` 与根目录 `#build-debug.bat`、`#build-release.bat`。
+
 ### Fixed
 
 - 便携包不再混入 `ElasticBreath.Rendering.pdb`:`ElasticBreath.Rendering` 改为 `DebugType=embedded`,调试符号内嵌进程序集,发布目录不再多出一份独立的 PDB 文件。

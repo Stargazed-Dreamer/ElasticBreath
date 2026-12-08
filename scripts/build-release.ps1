@@ -5,7 +5,7 @@
 .DESCRIPTION
     执行 Release 构建、单文件发布，并将运行时所需资源（i18n、图标）与产物
     一起打包为版本号命名的 zip，便于分发。
-    符合 design.md §9："纯便携版，不写注册表，不强制安装"。
+    符合 docs/DESIGN.md §9："纯便携版，不写注册表，不强制安装"。
 
 .PARAMETER Version
     可选版本号。未指定时尝试从 csproj 读取 <Version>，再不行用日期。

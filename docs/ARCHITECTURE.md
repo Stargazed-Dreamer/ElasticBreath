@@ -1,6 +1,6 @@
 # ElasticBreath 架构说明
 
-本文档面向开发者与维护者，描述 ElasticBreath 的分层结构、核心机制、Win32 互操作策略以及已知技术债务。状态机的完整转换规则请参阅 [STATE_MACHINE.md](STATE_MACHINE.md)，产品级设计规格见 [design.md](design.md)。
+本文档面向开发者与维护者，描述 ElasticBreath 的分层结构、核心机制、Win32 互操作策略以及已知技术债务。状态机的当前转换规则请参阅 [STATE_MACHINE.md](STATE_MACHINE.md)，产品愿景与演进状态见 [DESIGN.md](DESIGN.md)，用户手册见 [USER_GUIDE.md](USER_GUIDE.md)。
 
 ## 1. 架构总览
 
@@ -21,31 +21,34 @@ ElasticBreath 是一个 Windows WPF（.NET 8）单进程应用，采用经典的
 │  │   │    └─ RemoteInputFilterService (前台进程名匹配远程工具)     │    │
 │  │   ├─ CornerTriggerService (左上角悬停 1.5s + 再触发门控)         │    │
 │  │   ├─ DisplayTargetService   (preferred→primary→cursor 回退)     │    │
-│  │   ├─ SecondaryMonitorFlashService (鼠标所在副屏呼吸边框)      │    │
-│  │   ├─ SessionMonitor   (Microsoft.Win32.SystemEvents.SessionSwitch)│   │
+│  │   ├─ SecondaryMonitorFlashService (鼠标所在副屏呼吸边框)         │    │
+│  │   ├─ SessionMonitor   (Microsoft.Win32.SystemEvents.SessionSwitch)│  │
 │  │   ├─ SettingsStore     (JSON + 算术表达式往返)                  │    │
 │  │   ├─ ExpressionEvaluator(递归下降 + - * / ( ))                   │    │
 │  │   ├─ LocalizationService(JSON i18n, T/Tf)                       │    │
-│  │   └─ CrashLogger       (%TEMP%\ElasticBreath\crash\*.log)       │    │
+│  │   ├─ AppMetaService     (app.meta.json + 程序集属性回退)         │    │
+│  │   └─ CrashLogger / CrashRecoveryService (%TEMP%\ElasticBreath\crash)│
 │  └────────────────────────────────────────────────────────────────┘    │
 │        │                                                              │
 │        ▼  状态/参数驱动渲染                                            │
 │  ┌──────────────────────── UI (WPF Window) ────────────────────────┐    │
 │  │ EdgeOverlayWindow         ── HWND 复用为 Win32 Layered Window    │    │
-│  │   (UpdateLayeredWindow + 手写 byte* 像素填充, 200ms 动画定时器)  │    │
-│  │ CountdownNotificationWindow ── 右上角非模态倒计时卡片           │    │
-│  │ ToastWindow / SettingsWindow / HelpWindow                       │    │
+│  │   (UpdateLayeredWindow + 委托 ElasticBreath.Rendering, 50ms 动画)│    │
+│  │ CornerIndicatorWindow     ── 左上角悬停弹性指示圆                │    │
+│  │ ToastWindow / SettingsWindow / HelpWindow / AboutWindow          │    │
+│  │ CrashRecoveryWindow       ── 启动时未处理崩溃日志提示            │    │
 │  └────────────────────────────────────────────────────────────────┘    │
 │        │                                                              │
 │        ▼                                                              │
-│  Interop/Win32Native.cs ── P/Invoke 表面                              │
+│  Interop/Win32Native.cs ── P/Invoke 单一表面                          │
 │  (GetLastInputInfo / GetCursorPos / GetForegroundWindow / GetWindowRect │
-│   GetWindowThreadProcessId / GetWindowLongPtr / SetWindowLongPtr       │
-│   SetWindowPos / UpdateLayeredWindow / CreateDIBSection / ...)         │
+│   GetWindowThreadProcessId / MonitorFromPoint / GetDpiForMonitor        │
+│   GetWindowLongPtr / SetWindowLongPtr / SetWindowPos / CreateDIBSection │
+│   UpdateLayeredWindow / FlashWindowEx[待清理])                          │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-**数据流（核心）**：`BreathEngine` 持有一个 1 秒间隔的 `DispatcherTimer`。每次 Tick 中，引擎采样输入、推进计时、处理自动状态切换，然后构造一份**不可变**的 `EngineSnapshot` record，通过 `SnapshotChanged` 事件发布。`MainWindow` 订阅该事件，把快照映射为 UI 状态：圆环进度、压力等级文案、覆盖层颜色与厚度、倒计时通知卡片等。这是单向、纯数据的流——UI 不向引擎回写状态，只调用引擎的命令方法（`StartWorkingManual` / `StartRestingManual` / `TriggerCornerTransition` / `CancelPendingTransition` / `HandleSessionSwitch` …）。
+**数据流（核心）**：`BreathEngine` 持有一个 1 秒间隔的 `DispatcherTimer`。每次 Tick 中，引擎采样输入、推进计时、处理自动状态切换，然后构造一份**不可变**的 `EngineSnapshot` record，通过 `SnapshotChanged` 事件发布。`MainWindow` 订阅该事件，把快照映射为 UI 状态：圆环进度、压力等级文案、覆盖层颜色与厚度等。这是单向、纯数据的流——UI 不向引擎回写状态，只调用引擎的命令方法（`StartWorkingManual` / `StartRestingManual` / `TriggerCornerTransition` / `HandleSessionSwitch` …）。
 
 ## 2. 分层职责
 
@@ -71,18 +74,22 @@ ElasticBreath 是一个 Windows WPF（.NET 8）单进程应用，采用经典的
 | `ExpressionEvaluator.cs` | 递归下降解析器，支持 `+ - * / ( )` 与一元正负号、整数/小数；`TryEvaluate` 返回 `double` 与错误标识（`empty`/`invalid_char`/`nan_or_inf`/`divide_zero`/`syntax`）。 |
 | `LocalizationService.cs` | JSON 国际化加载器。从 `i18n/*.json` 自动发现可用语言；`T(key)` 查找（缺失则返回 key 本身），`Tf(key, args)` 调用 `string.Format`；语言文件缺失时回退到 `zh-CN`。 |
 | `RemoteInputFilterService.cs` | 远程控制工具过滤。维护已知进程名集合（`todesk`/`raylink`/`sunloginclient`/`sunlogin`/`teamviewer`/`anydesk`/`rustdesk`）；`IsLikelyRemoteControlForeground` 取前台窗口 PID → 进程名匹配。 |
+| `AppMetaService.cs` | 外部元数据读取。从 `AppContext.BaseDirectory/app.meta.json` 读取版本/作者/仓库/许可，缺失或损坏时对版本、版权、描述回退到程序集属性。 |
 | `CrashLogger.cs` | 静态崩溃日志写入器，输出到 `%TEMP%\ElasticBreath\crash\crash-yyyyMMdd-HHmmss-fff.log`，记录时间、来源、OS、运行时、异常消息与完整堆栈；内部吞掉自身异常以避免日志失败二次崩溃。 |
+| `CrashRecoveryService.cs` | 启动期崩溃日志扫描与清理服务，解析 `%TEMP%\ElasticBreath\crash\crash-*.log` 供 `CrashRecoveryWindow` 展示。 |
+| `SoundService.cs` / `FullscreenFallbackOrchestrator.cs` | *未接线待清理*：早期实现但从未被 `MainWindow` 实例化的声音合成与全屏任务栏闪烁编排器，已列入下一阶段移除清单（见 [DESIGN.md](DESIGN.md) §3）。 |
 
 ### 2.3 UI/（WPF 窗口）
 
 | 文件 | 职责 |
 | :--- | :--- |
-| `EdgeOverlayWindow.xaml(.cs)` | 边缘光晕与顶部进度条。WPF `Window` 的 HWND 在 `SourceInitialized` 时通过 `Win32Native.SetLayered` 转为 Win32 Layered Window，绕过 WPF 渲染管线。200ms `DispatcherTimer` 驱动脉冲/闪烁；像素填充（颜色表、四边渐变、顶部进度条）委托给 [`ElasticBreath.Rendering.EdgeOverlayPixelRenderer`](#25-elasticbreathrendering纯渲染逻辑无平台依赖)，本类只负责 HWND/DIB Section 生命周期与 `UpdateLayeredWindow` 提交。`EdgeOverlayState` 枚举迁移至 `ElasticBreath.Rendering` 命名空间，映射压力等级到视觉态。 |
-| `CountdownNotificationWindow.xaml(.cs)` | 右上角非模态卡片，显示待处理切换类型与剩余秒数；任意位置点击触发 `CancelRequested` 事件，由 `MainWindow` 转发到 `engine.CancelPendingTransition()`。 |
+| `EdgeOverlayWindow.xaml(.cs)` | 边缘光晕与顶部进度条。WPF `Window` 的 HWND 在 `SourceInitialized` 时通过 `Win32Native.SetLayered` 转为 Win32 Layered Window，绕过 WPF 渲染管线。50ms `DispatcherTimer` 驱动脉冲/闪烁；像素填充（颜色表、四边渐变、顶部进度条）委托给 [`ElasticBreath.Rendering.EdgeOverlayPixelRenderer`](#25-elasticbreathrendering纯渲染逻辑无平台依赖)，本类只负责 HWND/DIB Section 生命周期与 `UpdateLayeredWindow` 提交。`EdgeOverlayState` 枚举位于 `ElasticBreath.Rendering` 命名空间，映射压力等级到视觉态。 |
 | `ToastWindow.xaml(.cs)` | 滑入式提示窗口（角落切换成功等瞬时反馈）。 |
 | `CornerIndicatorWindow.xaml(.cs)` | 左上角悬停指示圆。置顶、点击穿透、不抢焦点的透明小窗，圆心位于屏幕左上角（用户可见右下角四分之一）；进入角落时弹性胀大到半径 20px，悬停期间颜色由灰（`#7F7F7F` 55%）渐变到主题绿（`#32B265` 80%），切换后保持绿色直到鼠标移出，移出后弹性收回。`MainWindow` 的 250ms 角落轮询驱动 `ShowAt`/`Retract`。 |
 | `SettingsWindow.xaml(.cs)` | 模态设置对话框，按“时间参数 / 交互与检测 / 视觉参数 / 显示 / 声音与通知”分组；输入框支持算术表达式，保存时调用 `ExpressionEvaluator` 校验并写入 `RawExpressions`。 |
-| `HelpWindow.xaml(.cs)` | 简易功能说明窗口。 |
+| `HelpWindow.xaml(.cs)` | 功能说明窗口，基于 `FlowDocument` 渲染 `i18n` 中的 `help.body`。 |
+| `AboutWindow.xaml(.cs)` | 关于窗口，展示 `app.meta.json` 元数据与应用图标，支持默认浏览器打开仓库、复制版本信息与打开崩溃日志目录。 |
+| `CrashRecoveryWindow.xaml(.cs)` | 崩溃恢复提示窗口，由 `MainWindow.OnLoaded` 在检测到未处理崩溃日志时弹出，支持复制与清除日志。 |
 
 ### 2.4 Interop/（Win32 P/Invoke）
 
@@ -120,13 +127,11 @@ ElasticBreath 是一个 Windows WPF（.NET 8）单进程应用，采用经典的
 
 自动切换不是瞬时执行：`SchedulePendingTransition` 创建一个 `PendingTransition`（类型、消息键、`AutoTransitionCountdownSeconds` 剩余），并在后续每个 Tick 中：
 
-1. **条件复检**：根据切换种类检查采样是否仍满足触发条件（如 `IdleToWorking` 需持续活动、`WorkingToPaused` 需持续离开）。条件不满足则**取消**该待处理切换，回到原状态。
+1. **条件复检**：根据切换种类检查采样是否仍满足触发条件（如 `IdleToWorking` 需持续活动、`WorkingToResting` 需持续无操作）。条件不满足则**取消**该待处理切换，回到原状态。
 2. **倒计时递减**：每 Tick 减 1 秒。
 3. **到期执行**：剩余 ≤ 0 时执行实际状态切换。
 
-UI 通过 `EngineSnapshot.PendingTransition` 拿到剩余秒数与消息键，渲染为右上角倒计时卡片；用户点击卡片即调用 `CancelPendingTransition()`。
-
-`DetectionProbeSnapshot` 用于在无待处理切换时显示“还需持续 X 秒才会触发”的探测进度，提升智能感知的可预期性。
+当前版本中 `EngineSnapshot.PendingTransition` 与 `DetectionProbeSnapshot` 均仅在主窗口的 `PendingText` 区域展示（右上角倒计时卡片已于 v1.0.0 移除；整个待处理倒计时机制已列入下一阶段清理计划，见 [DESIGN.md](DESIGN.md) §3）。
 
 ## 4. 线程模型
 
@@ -141,8 +146,8 @@ UI 通过 `EngineSnapshot.PendingTransition` 拿到剩余秒数与消息键，�
 | 定时器 | 间隔 | 用途 | 所在 |
 | :--- | :--- | :--- | :--- |
 | 引擎 Tick | 1 s | 推进计时、状态切换、发布快照 | `BreathEngine` |
-| 覆盖层动画 | 200 ms | 脉冲/闪烁帧、调用 `RenderLayeredWindow` | `EdgeOverlayWindow` |
-| 角落轮询 | 250 ms | `CornerTriggerService.TryTrigger` | `MainWindow` |
+| 覆盖层动画 | 50 ms（≈20 FPS） | 脉冲/闪烁帧、调用 `RenderLayeredWindow`（超出 `DESIGN.md` ≤15 FPS 建议，待审查评估） | `EdgeOverlayWindow` |
+| 角落轮询 | 250 ms | `CornerTriggerService` 悬停检测与指示圆驱动 | `MainWindow` |
 
 另有可选的“周期性重新置顶”定时器（默认 5 s，受 `EnablePeriodicReTopmost` 控制）防止 `Win+D` 等操作把浮层推到 Z 序后面。
 
@@ -255,7 +260,7 @@ background[i] = (byte)Math.Min(255, overlay[i] + (background[i] * inv) / 255);
 2. 否则取系统主屏（`Screen.Primary`）；
 3. 都不可用时回退到光标当前所在屏（`Screen.FromPoint(cursor)`）。
 
-**全屏检测**：`IsFullscreenForeground` 比较前台窗口矩形与目标屏边界（容差 2 像素），命中则触发“全屏隐藏”或任务栏闪烁回退（见 design.md §7）。
+**全屏检测**：`IsFullscreenForeground` 比较前台窗口矩形与目标屏边界（容差 2 像素），命中且开启“全屏应用时隐藏悬浮层”时隐藏所有悬浮层（见 [DESIGN.md](DESIGN.md) §3）。
 
 **副屏呼吸**：`SecondaryMonitorFlashService` 为每个非主屏懒创建独立的 `EdgeOverlayWindow`，当鼠标不在主控屏时，仅在鼠标实际所在的副屏显示与主浮层一致的呼吸状态（厚度同 `ResolveGlowThickness`），形成"主控屏 + 鼠标所在屏"双屏呼吸。是否显示由纯函数 `ResolveVisibleState` 决策（xUnit 覆盖）。
 
@@ -277,24 +282,25 @@ background[i] = (byte)Math.Min(255, overlay[i] + (background[i] * inv) / 255);
 
 `CrashLogger.Write` 写入 `%TEMP%\ElasticBreath\crash\crash-yyyyMMdd-HHmmss-fff.log`，包含 ISO 8601 时间、来源标识、OS、运行时版本、异常消息与完整 `ToString()` 堆栈。日志器自身异常被静默吞掉，避免日志失败引发二次崩溃。
 
-**恢复提示**：下次启动时应用可检测到 crash 目录下存在新日志（具体提示流程由上层在 `MainWindow` 启动时实现），向用户说明上次崩溃并指引查看日志。崩溃日志仅写本地临时目录，不上传任何远端。
+**恢复提示**：`MainWindow.OnLoaded` 调用 `ShowCrashRecoveryIfNeeded()`，经 `CrashRecoveryService.ListPendingCrashes()` 扫描 `%TEMP%\ElasticBreath\crash\`；若存在未处理崩溃日志则弹出 `CrashRecoveryWindow`，供用户复制日志或确认清除。崩溃日志仅写本地临时目录，不上传任何远端。
 
 ## 10. 性能边界
 
-- **光晕帧率**：动画定时器 200ms 间隔，即 **≈5 FPS**，远低于设计红线 ≤15 FPS。
-- **渲染路径**：GDI `UpdateLayeredWindow`（**非** Direct2D）。两者技术路线不同但都属低功耗意图；本实现选择 GDI 是为了完全控制像素布局并避免引入 Direct2D 依赖。
-- **跳帧优化**：`RenderFrame` 缓存上一帧的颜色与 alpha，若位图未脏且颜色未变则直接返回，不调用 `UpdateLayeredWindow`。
+- **光晕帧率**：当前动画定时器间隔为 **50 ms（≈20 FPS）**（原为 200 ms / 5 FPS，后为改善脉冲平滑度调整为 50 ms，已超过早期设计建议的 ≤15 FPS，将在深度审查阶段结合实测 CPU 开销与帧率重新评估）。
+- **渲染路径**：GDI `UpdateLayeredWindow`（**非** Direct2D），配合 `Unsafe.InitBlock` 零填充以控制每帧耗时并避免引入 Direct2D 依赖。
+- **跳帧优化**：`RenderFrame` 缓存上一帧的颜色与 alpha，无变化时直接返回（注：当前跳帧判断尚未覆盖厚度与进度条比例变化，已记入审查项）。
 - **CPU 红线**：设计目标整体 CPU 占用 < 0.2%。
 - **位图重分配**：仅在屏幕尺寸变化（`SetBounds` 改变）时重建 DIB Section，正常 tick 复用同一缓冲区。
 
 ## 11. 已知技术债务
 
-以下问题已被识别，列入后续重构计划，本节如实记录以便评估与跟进：
+以下问题已被识别，列入后续审查与重构计划（原则见 [`AGENTS.md`](../AGENTS.md) §6：**优先低复杂度、高收益的轻量拆分，不盲目引入重型 DI/MVVM 框架**）：
 
-- **`MainWindow.xaml.cs` 是 god-class**：当前约 **793 行**，混合了约 16 个关注点（服务组合、托盘图标、角落轮询、快照渲染、覆盖层协调、通知协调、设置应用、本地化应用、会话事件转发、窗口生命周期、显示器选择、全屏检测、副屏闪烁触发、退出流程等）。计划后续抽取纯逻辑 Helper（渲染映射、显示器决策）、独立的 Tray 服务，并迁移到 MVVM（引入 ViewModel 与双向绑定），届时 `MainWindow` 仅承担视图与命令路由。
-- **无 DI 容器**：所有服务在 `MainWindow` 构造函数中 `new` 出来，依赖关系硬编码。这导致服务难以单独测试，也使上面提到的 god-class 拆分更困难。引入 DI 容器是 MVVM 重构的前置工作。
-- **暂无单元测试**：当前没有测试项目。由于引擎与多数服务无 UI 依赖，已具备可测试性；计划新增 `ElasticBreath.Tests` 项目，优先覆盖 `BreathEngine` 状态机、`ExpressionEvaluator`、`SettingsStore` 表达式往返、`CornerTriggerService` 再触发门控。
-- **WinForms + WPF 混用**：`UseWindowsForms=true`，通过 `System.Windows.Forms` 使用 `NotifyIcon`（托盘）、`Screen`（多屏枚举）、`Cursor.Position`（光标定位）。两套 UI 栈并存带来少许心智负担，但避免了重写托盘与屏幕枚举的成本，短期保留。
-- **`RemoteInputFilterService` 仅匹配进程名**：通过前台窗口进程名匹配已知远程控制工具（ToDesk / RayLink / SunLogin / TeamViewer / AnyDesk / RustDesk），无法真正区分 RDP / VM 的输入来源是否来自宿主。即非完整意义上的“远程输入源过滤”，只是启发式抑制。
-- **顶部进度条宽度硬编码**：`EdgeOverlayPixelRenderer.DrawProgressBar` 中 `barWidth = 360`（像素）、`barHeight = 10`、`barY = 8` 为字面量，未随屏幕分辨率或 DPI 自适应。在高分辨率宽屏上偏窄，未来应改为按屏幕宽度比例计算。
-- **设计书中尚未落地的设置项**：design.md §8 中的“推迟冷却时长”与“每日推迟上限”尚未在 `ElasticBreathSettings` 中实现，相关推迟配额逻辑也未进入引擎；本节如实标注以避免与设计书产生认知偏差。
+- **`MainWindow.xaml.cs` 职责过重（god-class）**：混合了服务组合、托盘图标、角落轮询、快照渲染映射、覆盖层协调、设置应用、本地化应用、会话事件转发与窗口生命周期等十余项关注点。后续优先抽取纯逻辑映射 Helper 与独立的托盘/浮层协调服务，不引入重型 MVVM/DI 容器。
+- **未接线模块与历史残留待清理**：`SoundService`、`FullscreenFallbackOrchestrator`、`Win32Native.FlashTaskbar` 以及 `PendingTransition` 倒计时机制、`WorkingToPaused` 死分支已确认不再需要，待深度审查后统一清理。
+- **平台抽象边界未抽出**：`AGENTS.md` §2.2 所列 `IInputMonitor` / `IDisplayTargetService` / `ISessionMonitor` / `ITrayIcon` / `IOverlayWindow` 尚未接口化；`BreathEngine` 仍耦合 `DispatcherTimer` 且缺少可注入时钟；`CornerTriggerService` 仍依赖 `System.Windows.Rect/Point` 与系统时钟。
+- **测试覆盖不均衡**：`ElasticBreath.Tests` 已建立，但目前仅覆盖手动切换与部分纯函数，缺少 `BreathEngine.OnTick` 自动状态机、`EdgeOverlayPixelRenderer` premultiplied 不变式、`SettingsStore` 表达式往返及 `i18n` 键对称性测试；且测试项目仍被迫开启 `UseWPF`/`UseWindowsForms`。
+- **WinForms + WPF 混用**：`UseWindowsForms=true`，通过 `System.Windows.Forms` 使用 `NotifyIcon`、`Screen`、`Cursor.Position`、`ContextMenuStrip`，短期控制在现有文件内不扩散。
+- **`RemoteInputFilterService` 仅匹配进程名**：通过前台窗口进程名匹配已知远程工具，并非底层 RDP/VM 输入源过滤（且存在句柄释放与覆盖面缺陷，已纳入深度审查）。
+- **顶部进度条硬编码与渲染缺口**：`EdgeOverlayPixelRenderer.DrawProgressBar` 宽度 `360px` / 高度 `10px` / 距顶 `8px` 为字面量未自适应分辨率；且 `alpha == 0` 提前返回导致工作安全期无法绘制进度条，已纳入深度审查。
+- **主界面交互非正交与视觉待打磨**：【暂停/继续】与【暂停提醒/继续提醒】两组按钮语义重叠，主窗口与子弹窗视觉风格有待统一优化。

@@ -52,15 +52,13 @@ release/
 config/settings.json
 crash/
 
-## 开发机私有备忘（AGENTS.md §1.1）
+## 开发机私有备忘与本地临时产物（AGENTS.md §1.1）
 todo.txt
+temp/
+.workbuddy/
 
-## 临时诊断产物（本机调试用，不应发布）
-docs/temp/
-docs/工作.png
-docs/超时.png
-docs/预警.png
-PUBLISH-ALIGNMENT-DRAFT.md
+## 本地展示原图备份（统一存放在 screenshots 下，不入库）
+docs/screenshots/local/
 
 ## 自定义背景生成的后缀截图（对比用，不入库）
 docs/screenshots/*--*
