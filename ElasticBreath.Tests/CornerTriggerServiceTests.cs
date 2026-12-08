@@ -1,149 +1,141 @@
-using System.Threading;
-using System.Windows;
 using ElasticBreath.App.Services;
 using Xunit;
-using Point = System.Windows.Point;
 
 namespace ElasticBreath.Tests;
 
+/// <summary>
+/// CornerTriggerService 纯逻辑测试（虚拟时钟驱动，无 Thread.Sleep 与平台依赖）。
+/// </summary>
 public class CornerTriggerServiceTests
 {
-    private static readonly Rect Bounds = new(0, 0, 1000, 1000);
-    private static readonly Point Center = new(500, 500);
+    private static readonly ScreenRect Bounds = new(0, 0, 1000, 1000);
+    private static readonly ScreenPoint Center = new(500, 500);
+
+    private static (CornerTriggerService Service, Action<TimeSpan> Advance) CreateService()
+    {
+        var now = new DateTime(2026, 1, 1, 9, 0, 0, DateTimeKind.Utc);
+        var svc = new CornerTriggerService(() => now);
+        return (svc, delta => now += delta);
+    }
 
     [Fact]
     public void TryTrigger_NoTrigger_WhenCursorOutsideCorners()
     {
-        var svc = new CornerTriggerService();
-        var hover = TimeSpan.FromSeconds(1);
-        Assert.False(svc.TryTrigger(Bounds, Center, hover));
+        var (svc, _) = CreateService();
+        Assert.False(svc.TryTrigger(Bounds, Center, TimeSpan.FromSeconds(1)));
     }
 
     [Fact]
     public void TryTrigger_TriggersAfterHoverDuration_AtTopLeft()
     {
-        var svc = new CornerTriggerService();
-        var cursor = new Point(0, 0);
-        var hover = TimeSpan.FromMilliseconds(80);
+        var (svc, advance) = CreateService();
+        var cursor = new ScreenPoint(0, 0);
+        var hover = TimeSpan.FromSeconds(1);
 
-        // First call registers entry; returns false (waiting for hover).
         Assert.False(svc.TryTrigger(Bounds, cursor, hover));
-        // The entered corner is exposed via hover progress.
         Assert.Equal("LT", svc.GetHoverProgress(hover).Corner);
-        // Immediate second call: not enough elapsed time yet.
+
+        advance(TimeSpan.FromMilliseconds(500));
         Assert.False(svc.TryTrigger(Bounds, cursor, hover));
-        // Wait past hover duration.
-        Thread.Sleep(120);
-        // Should trigger now.
+
+        advance(TimeSpan.FromMilliseconds(500));
         Assert.True(svc.TryTrigger(Bounds, cursor, hover));
     }
 
-    /// <summary>
-    /// 仅左上角参与触发：右上角（邻近关闭按钮）、右下角（显示桌面）、
-    /// 左下角（可能为开始菜单）一律不响应。
-    /// </summary>
     [Theory]
     [InlineData(1000, 0)]
     [InlineData(0, 1000)]
     [InlineData(1000, 1000)]
-    public void TryTrigger_DoesNotTrigger_AtOtherCorners(double x, double y)
+    public void TryTrigger_DoesNotTrigger_AtOtherCorners(int x, int y)
     {
-        var svc = new CornerTriggerService();
-        var cursor = new Point(x, y);
-        var hover = TimeSpan.FromMilliseconds(80);
+        var (svc, advance) = CreateService();
+        var cursor = new ScreenPoint(x, y);
+        var hover = TimeSpan.FromSeconds(1);
 
         Assert.False(svc.TryTrigger(Bounds, cursor, hover));
-        Thread.Sleep(120);
+        advance(TimeSpan.FromSeconds(2));
+        Assert.False(svc.TryTrigger(Bounds, cursor, hover));
+        Assert.Null(svc.GetHoverProgress(hover).Corner);
+    }
+
+    [Theory]
+    [InlineData(-500, 5)]
+    [InlineData(5, -300)]
+    [InlineData(-10, -10)]
+    [InlineData(-1, 0)]
+    [InlineData(0, -1)]
+    public void TryTrigger_DoesNotFalseTrigger_WhenCursorOnLeftOrTopSecondaryMonitor(int x, int y)
+    {
+        var (svc, advance) = CreateService();
+        var cursor = new ScreenPoint(x, y);
+        var hover = TimeSpan.FromSeconds(1);
+
+        Assert.False(svc.TryTrigger(Bounds, cursor, hover));
+        advance(TimeSpan.FromSeconds(3));
         Assert.False(svc.TryTrigger(Bounds, cursor, hover));
         Assert.Null(svc.GetHoverProgress(hover).Corner);
     }
 
     [Fact]
-    public void TryTrigger_DoesNotTrigger_BeforeHoverDurationCompletes()
+    public void TryTrigger_SupportsNegativeOriginTargetScreen()
     {
-        var svc = new CornerTriggerService();
-        var cursor = new Point(0, 0);
-        var hover = TimeSpan.FromMilliseconds(150);
+        var (svc, advance) = CreateService();
+        var leftScreen = new ScreenRect(-1920, 0, 1920, 1080);
+        var hover = TimeSpan.FromSeconds(1);
 
-        Assert.False(svc.TryTrigger(Bounds, cursor, hover));
-        // Without waiting long enough, still no trigger.
-        Thread.Sleep(40);
-        Assert.False(svc.TryTrigger(Bounds, cursor, hover));
+        // 在负坐标副屏的真实左上角（-1915, 5）可以正常触发；越过左边缘（-1925, 5）不触发
+        Assert.False(svc.TryTrigger(leftScreen, new ScreenPoint(-1925, 5), hover));
+        Assert.Null(svc.GetHoverProgress(hover).Corner);
+
+        Assert.False(svc.TryTrigger(leftScreen, new ScreenPoint(-1915, 5), hover));
+        Assert.Equal("LT", svc.GetHoverProgress(hover).Corner);
+        advance(TimeSpan.FromSeconds(1));
+        Assert.True(svc.TryTrigger(leftScreen, new ScreenPoint(-1915, 5), hover));
     }
 
     [Fact]
     public void TryTrigger_MustLeaveCornerBeforeNextTrigger()
     {
-        var svc = new CornerTriggerService();
-        var cursor = new Point(0, 0);
-        var hover = TimeSpan.FromMilliseconds(80);
-
-        // First trigger sequence.
-        Assert.False(svc.TryTrigger(Bounds, cursor, hover));
-        Thread.Sleep(120);
-        Assert.True(svc.TryTrigger(Bounds, cursor, hover));
-
-        // Same corner immediately after trigger: must exit first → false.
-        Assert.False(svc.TryTrigger(Bounds, cursor, hover));
-        Thread.Sleep(120);
-        // Still must exit; waiting alone does not re-arm.
-        Assert.False(svc.TryTrigger(Bounds, cursor, hover));
-
-        // Leave corner (cursor moves to center) → resets must-exit flag.
-        Assert.False(svc.TryTrigger(Bounds, Center, hover));
-        // Return to corner: new entry registered.
-        Assert.False(svc.TryTrigger(Bounds, cursor, hover));
-        Thread.Sleep(120);
-        // Now triggers again.
-        Assert.True(svc.TryTrigger(Bounds, cursor, hover));
-    }
-
-    [Fact]
-    public void GetHoverProgress_ReturnsNull_WhenNotHovering()
-    {
-        var svc = new CornerTriggerService();
+        var (svc, advance) = CreateService();
+        var cursor = new ScreenPoint(0, 0);
         var hover = TimeSpan.FromSeconds(1);
-        var state = svc.GetHoverProgress(hover);
-        Assert.Null(state.Corner);
-        Assert.Equal(0, state.Progress);
+
+        Assert.False(svc.TryTrigger(Bounds, cursor, hover));
+        advance(TimeSpan.FromSeconds(1));
+        Assert.True(svc.TryTrigger(Bounds, cursor, hover));
+
+        // 触发后停留在原地不会重复触发
+        advance(TimeSpan.FromSeconds(5));
+        Assert.False(svc.TryTrigger(Bounds, cursor, hover));
+
+        // 移出左上角并再次进入后可重新触发
+        Assert.False(svc.TryTrigger(Bounds, Center, hover));
+        Assert.False(svc.TryTrigger(Bounds, cursor, hover));
+        advance(TimeSpan.FromSeconds(1));
+        Assert.True(svc.TryTrigger(Bounds, cursor, hover));
     }
 
     [Fact]
-    public void GetHoverProgress_ReturnsCornerAndGrows_AfterEntry()
+    public void GetHoverProgress_GrowsAndStaysFullAfterTrigger_UntilLeaveOrReset()
     {
-        var svc = new CornerTriggerService();
-        var cursor = new Point(0, 0);
-        var hover = TimeSpan.FromMilliseconds(150);
+        var (svc, advance) = CreateService();
+        var cursor = new ScreenPoint(4, 4);
+        var hover = TimeSpan.FromSeconds(2);
 
         svc.TryTrigger(Bounds, cursor, hover);
-        Thread.Sleep(60);
-        var state = svc.GetHoverProgress(hover);
+        advance(TimeSpan.FromSeconds(1));
+        var mid = svc.GetHoverProgress(hover);
+        Assert.Equal("LT", mid.Corner);
+        Assert.Equal(0.5, mid.Progress, precision: 3);
 
-        Assert.Equal("LT", state.Corner);
-        Assert.InRange(state.Progress, 0.0, 1.0);
-        Assert.True(state.Progress > 0, "progress should be growing after partial hover");
-    }
+        advance(TimeSpan.FromSeconds(1));
+        Assert.True(svc.TryTrigger(Bounds, cursor, hover));
+        Assert.Equal(1.0, svc.GetHoverProgress(hover).Progress);
 
-    [Fact]
-    public void GetHoverProgress_StaysGreenAfterTrigger_UntilCursorLeaves()
-    {
-        var svc = new CornerTriggerService();
-        var cursor = new Point(0, 0);
-        var hover = TimeSpan.FromMilliseconds(80);
-
-        svc.TryTrigger(Bounds, cursor, hover);
-        Thread.Sleep(120);
-        Assert.True(svc.TryTrigger(Bounds, cursor, hover)); // triggers
-
-        // 触发后鼠标仍在左上角：保持满格进度（指示圆保持绿色）。
-        var state = svc.GetHoverProgress(hover);
-        Assert.Equal("LT", state.Corner);
-        Assert.Equal(1.0, state.Progress);
-
-        // 鼠标移出左上角：无悬停状态（指示圆收回）。
-        svc.TryTrigger(Bounds, Center, hover);
-        state = svc.GetHoverProgress(hover);
-        Assert.Null(state.Corner);
-        Assert.Equal(0, state.Progress);
+        // Reset 应彻底清空悬停与重入锁状态
+        svc.Reset();
+        var afterReset = svc.GetHoverProgress(hover);
+        Assert.Null(afterReset.Corner);
+        Assert.Equal(0, afterReset.Progress);
     }
 }

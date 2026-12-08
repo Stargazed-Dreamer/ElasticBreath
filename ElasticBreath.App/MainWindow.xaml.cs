@@ -23,7 +23,6 @@ public partial class MainWindow : Window
     private readonly LocalizationService _localization;
     private readonly BreathEngine _engine;
     private readonly CornerTriggerService _cornerTrigger;
-    private readonly DisplayTargetService _displayTargetService;
     private readonly SecondaryMonitorFlashService _secondaryFlashService;
     private readonly SessionMonitor _sessionMonitor;
     private readonly EdgeOverlayWindow _overlayWindow;
@@ -35,6 +34,7 @@ public partial class MainWindow : Window
     private Forms.NotifyIcon? _trayIcon;
     private bool _exitRequested;
     private IntPtr _mainWindowHandle;
+    private string? _lastCursorScreenName;
 
     /// <summary>
     /// 主窗口构造函数，负责初始化应用程序所需的核心服务、引擎、UI组件和事件订阅。
@@ -56,8 +56,6 @@ public partial class MainWindow : Window
         _engine = new BreathEngine(_settings, new InputMonitor(remoteFilter));
         // 初始化屏幕角落触发服务
         _cornerTrigger = new CornerTriggerService();
-        // 初始化显示目标服务，用于确定交互目标屏幕
-        _displayTargetService = new DisplayTargetService();
         // 初始化副屏闪烁提醒服务
         _secondaryFlashService = new SecondaryMonitorFlashService();
         // 初始化用户会话监控，跟踪系统锁定/解锁状态
@@ -299,29 +297,73 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 当角落轮询定时器触发时调用，处理左上角悬停功能的检测、视觉指示与状态切换。
+    /// 250ms 轮询：同步副屏鼠标跨屏跟随，并检测主控屏左上角悬停触发。
     /// </summary>
-    /// <param name="sender">事件发送者。</param>
-    /// <param name="e">事件参数。</param>
     private void OnCornerPollTimerTick(object? sender, EventArgs e)
     {
-        // 仅在启用角落悬停且处于可触发状态（工作/休息）时显示指示圆与检测触发
         var snapshot = _engine.Snapshot;
-        if (!_settings.EnableCornerHover || snapshot.State is not (ElasticBreathState.Working or ElasticBreathState.Resting))
+        var targetScreen = DisplayTargetService.GetTargetScreen(_settings.PreferredDisplay);
+        if (targetScreen is null)
         {
+            _cornerTrigger.Reset();
             _cornerIndicator.Retract();
             return;
         }
 
-        // 获取目标显示屏幕的边界（物理像素）与该屏的 DPI 缩放
-        var targetScreen = _displayTargetService.GetTargetScreen(_settings.PreferredDisplay);
+        // 250ms 检测鼠标跨屏：当副屏跟随开启且光标切换到另一块屏时，立即同步副屏光晕而非等待下一秒引擎 Tick
+        if (_settings.EnableSecondaryMonitorFlash && Win32Native.TryGetCursorPosition(out var cursorPt))
+        {
+            var cursorScreenName = Forms.Screen.FromPoint(new Drawing.Point(cursorPt.X, cursorPt.Y)).DeviceName;
+            if (!string.Equals(cursorScreenName, _lastCursorScreenName, StringComparison.OrdinalIgnoreCase))
+            {
+                _lastCursorScreenName = cursorScreenName;
+                var overlayState = ResolveOverlayState(snapshot);
+                var effectiveRestGlow = ResolveEffectiveRestEdgeGlow(snapshot, _settings.EnableRestEdgeGlow);
+                var hideForFullscreen = _settings.FullscreenHideMode
+                    && DisplayTargetService.IsFullscreenForeground(targetScreen, _mainWindowHandle);
+                _secondaryFlashService.Update(
+                    _settings,
+                    targetScreen,
+                    overlayState,
+                    hideForFullscreen || !_settings.EnableEdgeGlow,
+                    ResolveGlowThickness(snapshot),
+                    _mainWindowHandle,
+                    effectiveRestGlow);
+            }
+        }
+
+        // 仅在启用角落悬停、处于工作/休息态且未被全屏隐身抑制时检测左上角触发
+        if (!_settings.EnableCornerHover
+            || snapshot.State is not (ElasticBreathState.Working or ElasticBreathState.Resting)
+            || (_settings.FullscreenHideMode && DisplayTargetService.IsFullscreenForeground(targetScreen, _mainWindowHandle)))
+        {
+            _cornerTrigger.Reset();
+            _cornerIndicator.Retract();
+            return;
+        }
+
         var b = targetScreen.Bounds;
-        var bounds = new Rect(b.Left, b.Top, b.Width, b.Height);
+        var bounds = new ScreenRect(b.Left, b.Top, b.Width, b.Height);
         var dpiScale = Win32Native.GetDpiScaleForScreen(b);
-        // 获取当前光标位置
         var cursor = Forms.Cursor.Position;
 
-        /* 更新左上角指示圆：进入左上角 → 弹性出现并随进度由灰变绿；离开 → 收回 */
+        // 先推进角落状态机，再读取同拍进度，消除进入/离开 1 拍（250ms）视觉滞后
+        var triggered = _cornerTrigger.TryTrigger(
+            bounds,
+            new ScreenPoint(cursor.X, cursor.Y),
+            _settings.CornerHoverDuration);
+
+        if (triggered)
+        {
+            var state = _engine.TriggerCornerTransition();
+            _cornerIndicator.ShowAt(b.Left, b.Top, 1.0, dpiScale);
+            _toastWindow.ShowMessage(
+                _localization.Tf("notify.corner_switched", ResolveStateText(state)),
+                b,
+                dpiScale);
+            return;
+        }
+
         var hover = _cornerTrigger.GetHoverProgress(_settings.CornerHoverDuration);
         if (hover.Corner is not null)
         {
@@ -330,20 +372,6 @@ public partial class MainWindow : Window
         else
         {
             _cornerIndicator.Retract();
-        }
-
-        /* 检查左上角悬停触发条件是否满足 */
-        if (_cornerTrigger.TryTrigger(bounds, new System.Windows.Point(cursor.X, cursor.Y), _settings.CornerHoverDuration))
-        {
-            // 触发角落状态转换
-            var state = _engine.TriggerCornerTransition();
-            // 切换完成：指示圆保持全绿，直到鼠标移出左上角
-            _cornerIndicator.ShowAt(b.Left, b.Top, 1.0, dpiScale);
-            // 显示状态切换的消息通知
-            _toastWindow.ShowMessage(
-                _localization.Tf("notify.corner_switched", ResolveStateText(state)),
-                bounds,
-                dpiScale);
         }
     }
 
@@ -438,25 +466,34 @@ public partial class MainWindow : Window
         ProgressArc.Data = BuildArcGeometry(new System.Windows.Point(140, 140), 106, progress);
     }
 
-    /// <summary>
-    /// 更新覆盖窗口和通知窗口的状态与显示。
-    /// 该方法根据引擎快照信息，计算覆盖窗口的目标屏幕、布局、样式及可见性，并相应地更新通知内容。
-    /// </summary>
-    /// <param name="snapshot">引擎状态快照，包含当前呼吸状态、进度比例等信息。</param>
     private void UpdateOverlayAndNotifications(EngineSnapshot snapshot)
     {
-        // 获取目标显示屏幕（基于用户设置的首选显示器）
-        var targetScreen = _displayTargetService.GetTargetScreen(_settings.PreferredDisplay);
-        // 更新监控目标信息文本
+        var targetScreen = DisplayTargetService.GetTargetScreen(_settings.PreferredDisplay);
+        if (targetScreen is null)
+        {
+            MonitorText.Text = string.Empty;
+            _overlayWindow.UpdateOverlay(
+                EdgeOverlayState.Hidden,
+                enableEdgeGlow: false,
+                showTopProgress: false,
+                topProgressRatio: 0,
+                glowThickness: 0,
+                baseOpacity: _settings.OverlayOpacity,
+                hideAll: true,
+                enableRestEdgeGlow: false);
+            _secondaryFlashService.Dispose();
+            return;
+        }
+
         MonitorText.Text = _localization.Tf("monitor.target", targetScreen.DeviceName);
 
-        // 设置覆盖窗口边界为目标屏幕的尺寸和位置
-        _overlayWindow.SetBounds(targetScreen.Bounds);
-        // 根据设置配置覆盖窗口的定期置顶行为
+        var dpiScale = Win32Native.GetDpiScaleForScreen(targetScreen.Bounds);
+        _overlayWindow.SetBounds(targetScreen.Bounds, dpiScale);
         _overlayWindow.ConfigureReTopmost(_settings.EnablePeriodicReTopmost, _settings.ReTopmostIntervalSeconds);
 
-        var hideForFullscreen = _settings.FullscreenHideMode && _displayTargetService.IsFullscreenForeground(targetScreen, _mainWindowHandle);
-        var overlayState = ResolveOverlayState(snapshot, _settings.EnableRestEdgeGlow);
+        var hideForFullscreen = _settings.FullscreenHideMode && DisplayTargetService.IsFullscreenForeground(targetScreen, _mainWindowHandle);
+        var overlayState = ResolveOverlayState(snapshot);
+        var effectiveRestGlow = ResolveEffectiveRestEdgeGlow(snapshot, _settings.EnableRestEdgeGlow);
         var showTopProgress = ResolveShowTopProgress(snapshot, _settings);
         var topProgressRatio = snapshot.State switch
         {
@@ -464,23 +501,26 @@ public partial class MainWindow : Window
             ElasticBreathState.Resting => snapshot.RestingProgressRatio(_settings.RestOvertimeThreshold),
             _ => 0
         };
+        var glowThickness = ResolveGlowThickness(snapshot);
 
         _overlayWindow.UpdateOverlay(
             overlayState,
             _settings.EnableEdgeGlow,
             showTopProgress,
             topProgressRatio,
-            ResolveGlowThickness(snapshot),
+            glowThickness,
             _settings.OverlayOpacity,
-            hideForFullscreen);
+            hideForFullscreen,
+            effectiveRestGlow);
 
-        // 更新副屏呼吸提醒：鼠标不在主控屏时，在鼠标所在的副屏上显示与主屏一致的呼吸边框
         _secondaryFlashService.Update(
-            _settings, // 应用设置
-            targetScreen, // 主控屏（主呼吸浮层所在屏）
-            overlayState, // 覆盖状态
-            hideForFullscreen || !_settings.EnableEdgeGlow, // 满足隐藏条件或未启用边缘发光时抑制
-            ResolveGlowThickness(snapshot)); // 与主浮层一致的光晕厚度
+            _settings,
+            targetScreen,
+            overlayState,
+            hideForFullscreen || !_settings.EnableEdgeGlow,
+            glowThickness,
+            _mainWindowHandle,
+            effectiveRestGlow);
     }
 
     /// <summary>
@@ -599,19 +639,21 @@ public partial class MainWindow : Window
             _ => false
         };
 
-    private static EdgeOverlayState ResolveOverlayState(EngineSnapshot snapshot, bool enableRestEdgeGlow)
+    private static bool ResolveEffectiveRestEdgeGlow(EngineSnapshot snapshot, bool enableRestEdgeGlow)
     {
-        if (snapshot.State == ElasticBreathState.Resting)
+        // Q4: 手动开启休息绿晕后，检测到归来活动的首秒即刻隐藏休息绿晕（顶部进度条仍按配置独立控制）
+        if (snapshot.State == ElasticBreathState.Resting && snapshot.DetectionProbe is not null)
         {
-            // Q4: 手动开启休息绿晕后，检测到归来活动的首秒即刻隐藏休息绿晕
-            if (!enableRestEdgeGlow || snapshot.DetectionProbe is not null)
-            {
-                return EdgeOverlayState.Hidden;
-            }
+            return false;
         }
 
-        return snapshot.State switch
+        return enableRestEdgeGlow;
+    }
+
+    private static EdgeOverlayState ResolveOverlayState(EngineSnapshot snapshot)
+        => snapshot.State switch
         {
+            ElasticBreathState.Working when snapshot.WorkingPressure == WorkingPressureLevel.Safe => EdgeOverlayState.WorkSafe,
             ElasticBreathState.Working when snapshot.WorkingPressure == WorkingPressureLevel.Warning => EdgeOverlayState.Warning,
             ElasticBreathState.Working when snapshot.WorkingPressure == WorkingPressureLevel.Hard => EdgeOverlayState.Hard,
             ElasticBreathState.Resting when snapshot.RestPressure == RestPressureLevel.Base => EdgeOverlayState.RestBase,
@@ -620,7 +662,6 @@ public partial class MainWindow : Window
             ElasticBreathState.Paused => EdgeOverlayState.Paused,
             _ => EdgeOverlayState.Hidden
         };
-    }
 
     /// <summary>
     /// 根据弹性呼吸引擎的快照信息，解析并返回相应的进度条颜色。

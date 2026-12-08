@@ -11,13 +11,7 @@
         ShowActivated="False"
         Focusable="False"
         Width="64"
-        Height="64"
-        Left="-100"
-        Top="-100">
-    <!--
-        左上角角落触发的视觉指示：圆心位于屏幕左上角 (0,0)，
-        因此用户只能看到右下角的四分之一。窗口置顶、点击穿透、不抢焦点。
-    -->
+        Height="64">
     <Canvas Width="64" Height="64" ClipToBounds="False">
         <Ellipse x:Name="Circle"
                  Canvas.Left="-20"

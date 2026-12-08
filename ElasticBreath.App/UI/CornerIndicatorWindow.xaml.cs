@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -8,81 +9,95 @@ using MediaColor = System.Windows.Media.Color;
 namespace ElasticBreath.App.UI;
 
 /// <summary>
-/// 左上角角落触发的视觉指示器：一个圆心位于屏幕左上角的半透明实心圆。
-/// 鼠标进入左上角时弹性胀大到半径 20px（出现时快速胀大略超 20px 再回弹），
-/// 悬停期间颜色由灰渐变到主题绿；切换完成后保持绿色，
-/// 鼠标移出左上角后弹性收回。窗口置顶、点击穿透、不抢焦点。
-/// 动画由 DispatcherTimer 手动逐帧驱动（与 EdgeOverlayWindow 同一模式）——
-/// 避免 Storyboard 在窗口首次显示、视觉树未就绪时静默失败导致圆不可见。
+/// 左上角悬停触发的视觉指示器：物理像素定位适配异 DPI 多屏，复用单一笔刷避免轮询堆分配。
 /// </summary>
 public partial class CornerIndicatorWindow : Window
 {
-    /// <summary>初始灰色：#7F7F7F，不透明度 55%</summary>
     private static readonly MediaColor Gray = MediaColor.FromArgb((byte)(255 * 0.55), 0x7F, 0x7F, 0x7F);
-    /// <summary>主题绿：#32B265，不透明度 80%</summary>
-    private static readonly MediaColor ThemeGreen = MediaColor.FromArgb((byte)(255 * 0.80), 0x32, 0xB2, 0x65);
+    private static readonly MediaColor ThemeGreen = MediaColor.FromArgb((byte)(255 * 0.85), 0x2F, 0x7D, 0x5B);
 
-    /// <summary>圆的最大半径（像素）。圆直径在 XAML 中固定为 40（半径 20）。</summary>
     private const double OvershootScale = 1.2;
-
-    // 出现动画：0 → 1.2（过冲）→ 1.0，总时长 240ms
     private const double AppearOvershootMs = 90;
     private const double AppearSettleMs = 150;
-    // 收回动画：1.0 → 0.9 → 1.05 → 0，总时长 200ms
     private const double RetractBounce1Ms = 30;
     private const double RetractBounce2Ms = 30;
     private const double RetractShrinkMs = 140;
 
+    private readonly SolidColorBrush _circleBrush = new(Gray);
     private readonly DispatcherTimer _animTimer;
+    private IntPtr _hwnd;
     private DateTime _animStartUtc;
     private bool _appearing;
     private bool _retracting;
     private bool _visible;
+    private Rectangle _lastBoundsPx;
 
     public CornerIndicatorWindow()
     {
         InitializeComponent();
-        // 点击穿透 + 不激活 + 不占任务栏，鼠标事件全部穿透到下层窗口
+        Circle.Fill = _circleBrush;
+
         SourceInitialized += (_, _) =>
-            Win32Native.SetClickThroughNoActivate(new WindowInteropHelper(this).Handle);
+        {
+            _hwnd = new WindowInteropHelper(this).Handle;
+            Win32Native.SetClickThroughNoActivate(_hwnd);
+        };
 
         _animTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
         _animTimer.Tick += OnAnimTick;
     }
 
     /// <summary>
-    /// 在屏幕左上角显示圆并更新悬停进度。
-    /// 首次显示时播放弹性胀大动画；后续调用仅更新颜色（灰→绿渐变）。
+    /// 在目标屏左上角物理坐标显示指示圆并更新灰→绿进度。
     /// </summary>
-    /// <param name="leftPx">目标屏幕左上角 X（物理像素）</param>
-    /// <param name="topPx">目标屏幕左上角 Y（物理像素）</param>
-    /// <param name="progress">悬停进度 0.0~1.0</param>
-    /// <param name="dpiScale">目标显示器的 DPI 缩放系数（96 DPI 为 1.0）</param>
     public void ShowAt(int leftPx, int topPx, double progress, double dpiScale)
     {
+        var scale = dpiScale > 0 ? dpiScale : 1.0;
+        var sizePx = Math.Max(16, (int)Math.Round(64 * scale));
+        var targetRect = new Rectangle(leftPx, topPx, sizePx, sizePx);
+
         if (!_visible)
         {
             _visible = true;
-            Show();
-            // 物理像素 → WPF 设备无关单位（适配不同 DPI）
-            var scale = dpiScale > 0 ? dpiScale : 1.0;
-            Left = leftPx / scale;
-            Top = topPx / scale;
+            if (!IsVisible)
+            {
+                Show();
+            }
+
+            ApplyPhysicalBounds(targetRect);
             StartAppearAnimation();
         }
+        else if (targetRect != _lastBoundsPx)
+        {
+            ApplyPhysicalBounds(targetRect);
+        }
 
-        Circle.Fill = new SolidColorBrush(Lerp(Gray, ThemeGreen, progress));
+        var nextColor = Lerp(Gray, ThemeGreen, progress);
+        if (_circleBrush.Color != nextColor)
+        {
+            _circleBrush.Color = nextColor;
+        }
     }
 
-    /// <summary>弹性收回并隐藏圆。鼠标移出左上角区域时调用。</summary>
+    /// <summary>鼠标移出左上角区域时弹性收回并隐藏。</summary>
     public void Retract()
     {
         if (!_visible)
         {
             return;
         }
+
         _visible = false;
         StartRetractAnimation();
+    }
+
+    private void ApplyPhysicalBounds(Rectangle boundsPx)
+    {
+        _lastBoundsPx = boundsPx;
+        if (_hwnd != IntPtr.Zero)
+        {
+            Win32Native.SetWindowBoundsPixels(_hwnd, boundsPx);
+        }
     }
 
     private void StartAppearAnimation()
@@ -109,7 +124,6 @@ public partial class CornerIndicatorWindow : Window
         }
     }
 
-    /// <summary>逐帧驱动弹性动画：先弹性胀大/轻微回弹，再淡入淡出。</summary>
     private void OnAnimTick(object? sender, EventArgs e)
     {
         var ms = (DateTime.UtcNow - _animStartUtc).TotalMilliseconds;
@@ -120,21 +134,23 @@ public partial class CornerIndicatorWindow : Window
             if (ms < AppearOvershootMs)
             {
                 var t = ms / AppearOvershootMs;
-                scale = OvershootScale * EaseOutCubic(t); // 0 → 1.2
+                scale = OvershootScale * EaseOutCubic(t);
                 opacity = Math.Min(1, t * 1.5);
             }
             else if (ms < AppearOvershootMs + AppearSettleMs)
             {
                 var t = (ms - AppearOvershootMs) / AppearSettleMs;
-                scale = OvershootScale + (1 - OvershootScale) * EaseOutCubic(t); // 1.2 → 1.0
+                scale = OvershootScale + ((1 - OvershootScale) * EaseOutCubic(t));
                 opacity = 1;
             }
             else
             {
                 scale = 1;
                 opacity = 1;
+                _appearing = false;
                 _animTimer.Stop();
             }
+
             SetScale(scale);
             Circle.Opacity = opacity;
         }
@@ -143,30 +159,42 @@ public partial class CornerIndicatorWindow : Window
             double scale, opacity;
             if (ms < RetractBounce1Ms)
             {
-                scale = 1 + (0.9 - 1) * (ms / RetractBounce1Ms); // 1.0 → 0.9
+                scale = 1 + ((0.9 - 1) * (ms / RetractBounce1Ms));
                 opacity = 1;
             }
             else if (ms < RetractBounce1Ms + RetractBounce2Ms)
             {
-                scale = 0.9 + (1.05 - 0.9) * ((ms - RetractBounce1Ms) / RetractBounce2Ms); // 0.9 → 1.05
+                scale = 0.9 + ((1.05 - 0.9) * ((ms - RetractBounce1Ms) / RetractBounce2Ms));
                 opacity = 1;
             }
             else if (ms < RetractBounce1Ms + RetractBounce2Ms + RetractShrinkMs)
             {
                 var t = (ms - RetractBounce1Ms - RetractBounce2Ms) / RetractShrinkMs;
-                scale = 1.05 * (1 - t); // 1.05 → 0
+                scale = 1.05 * (1 - t);
                 opacity = 1 - t;
             }
             else
             {
                 scale = 0;
                 opacity = 0;
+                _retracting = false;
                 _animTimer.Stop();
                 Hide();
             }
+
             SetScale(scale);
             Circle.Opacity = opacity;
         }
+        else
+        {
+            _animTimer.Stop();
+        }
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _animTimer.Stop();
+        base.OnClosed(e);
     }
 
     private static double EaseOutCubic(double t) => 1 - Math.Pow(1 - t, 3);
@@ -177,14 +205,13 @@ public partial class CornerIndicatorWindow : Window
         CircleScale.ScaleY = s;
     }
 
-    /// <summary>在两个颜色（含 alpha）间线性插值。</summary>
     private static MediaColor Lerp(MediaColor from, MediaColor to, double t)
     {
         t = Math.Clamp(t, 0, 1);
         return MediaColor.FromArgb(
-            (byte)(from.A + (to.A - from.A) * t),
-            (byte)(from.R + (to.R - from.R) * t),
-            (byte)(from.G + (to.G - from.G) * t),
-            (byte)(from.B + (to.B - from.B) * t));
+            (byte)(from.A + ((to.A - from.A) * t)),
+            (byte)(from.R + ((to.R - from.R) * t)),
+            (byte)(from.G + ((to.G - from.G) * t)),
+            (byte)(from.B + ((to.B - from.B) * t)));
     }
 }

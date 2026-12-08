@@ -1,4 +1,6 @@
+using System.Drawing;
 using ElasticBreath.App.Domain;
+using ElasticBreath.App.Interop;
 using ElasticBreath.App.UI;
 using ElasticBreath.Rendering;
 using Forms = System.Windows.Forms;
@@ -6,51 +8,81 @@ using Forms = System.Windows.Forms;
 namespace ElasticBreath.App.Services;
 
 /// <summary>
-/// 副屏呼吸提醒服务：主控屏由 MainWindow 的浮层负责呼吸，
-/// 当鼠标不在主控屏上时，在鼠标实际所在的副屏上显示与主屏相同的呼吸边框，
-/// 形成"主控屏 + 鼠标所在屏"双屏同时呼吸的效果。
-/// 窗口按显示器 DeviceName 缓存，边界使用物理像素，配合 PerMonitorV2 精确覆盖对应显示器。
+/// 副屏同步呼吸提醒服务：
+/// 仅在功能开启、有可见光晕、未被全屏抑制且鼠标位于该副屏时懒创建并显示副屏呼吸窗口；
+/// 禁用或切换主控屏时立即关闭并回收多余副屏窗口。
 /// </summary>
 public sealed class SecondaryMonitorFlashService : IDisposable
 {
     private readonly Dictionary<string, EdgeOverlayWindow> _windows = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// 更新各副屏的呼吸边框状态。
-    /// </summary>
-    /// <param name="settings">弹性呼吸设置对象，包含配置参数。</param>
-    /// <param name="primaryScreen">主控屏（主呼吸浮层所在屏）。</param>
-    /// <param name="state">与主浮层一致的覆盖层状态。</param>
-    /// <param name="suppressAll">是否因全屏隐藏等原因抑制所有副屏显示。</param>
-    /// <param name="glowThickness">与主浮层一致的光晕厚度（像素）。</param>
     public void Update(
         ElasticBreathSettings settings,
         Forms.Screen primaryScreen,
         EdgeOverlayState state,
         bool suppressAll,
-        int glowThickness)
+        int glowThickness,
+        IntPtr ignoredWindowHandle,
+        bool effectiveEnableRestEdgeGlow)
     {
-        var cursorScreen = Forms.Screen.FromPoint(Forms.Cursor.Position);
+        if (!settings.EnableSecondaryMonitorFlash)
+        {
+            Dispose();
+            return;
+        }
 
-        // 遍历所有屏幕，跳过主控屏；仅鼠标当前所在的副屏跟随呼吸，其余副屏保持隐藏
-        foreach (var screen in Forms.Screen.AllScreens)
+        var allScreens = Forms.Screen.AllScreens;
+        var cursorScreen = GetCursorScreen();
+
+        // 先回收已拔除显示器及“刚晋升为主控屏”的旧副屏窗口，杜绝主副双层重叠残留
+        CloseStaleWindows(allScreens, primaryScreen.DeviceName);
+
+        foreach (var screen in allScreens)
         {
             if (string.Equals(screen.DeviceName, primaryScreen.DeviceName, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            var window = GetOrCreate(screen.DeviceName);
-            window.SetBounds(screen.Bounds);
-            /* 副屏窗口也配置周期性重新置顶 */
-            window.ConfigureReTopmost(settings.EnablePeriodicReTopmost, settings.ReTopmostIntervalSeconds);
+            var isCursorScreen = cursorScreen is not null
+                && string.Equals(screen.DeviceName, cursorScreen.DeviceName, StringComparison.OrdinalIgnoreCase);
 
             var visibleState = ResolveVisibleState(
                 settings.EnableSecondaryMonitorFlash,
                 suppressAll,
                 state,
-                isCursorScreen: string.Equals(screen.DeviceName, cursorScreen.DeviceName, StringComparison.OrdinalIgnoreCase));
+                isCursorScreen,
+                effectiveEnableRestEdgeGlow);
 
+            // 副屏独立全屏抑制（仅当本副屏将要亮起时再查询，避免多余 P/Invoke）
+            if (visibleState != EdgeOverlayState.Hidden
+                && settings.FullscreenHideMode
+                && DisplayTargetService.IsFullscreenForeground(screen, ignoredWindowHandle))
+            {
+                visibleState = EdgeOverlayState.Hidden;
+            }
+
+            if (visibleState == EdgeOverlayState.Hidden)
+            {
+                if (_windows.TryGetValue(screen.DeviceName, out var existing))
+                {
+                    existing.UpdateOverlay(
+                        EdgeOverlayState.Hidden,
+                        enableEdgeGlow: false,
+                        showTopProgress: false,
+                        topProgressRatio: 0,
+                        glowThickness: glowThickness,
+                        baseOpacity: settings.OverlayOpacity,
+                        hideAll: true,
+                        enableRestEdgeGlow: effectiveEnableRestEdgeGlow);
+                }
+                continue;
+            }
+
+            var window = GetOrCreate(screen.DeviceName);
+            var dpiScale = Win32Native.GetDpiScaleForScreen(screen.Bounds);
+            window.SetBounds(screen.Bounds, dpiScale);
+            window.ConfigureReTopmost(settings.EnablePeriodicReTopmost, settings.ReTopmostIntervalSeconds);
             window.UpdateOverlay(
                 visibleState,
                 enableEdgeGlow: true,
@@ -58,52 +90,64 @@ public sealed class SecondaryMonitorFlashService : IDisposable
                 topProgressRatio: 0,
                 glowThickness: glowThickness,
                 baseOpacity: settings.OverlayOpacity,
-                hideAll: false);
+                hideAll: false,
+                enableRestEdgeGlow: effectiveEnableRestEdgeGlow);
         }
-
-        CloseStaleWindows();
     }
 
     /// <summary>
-    /// 纯决策：某个副屏当前应显示的覆盖层状态（返回 Hidden 表示不显示）。
-    /// 仅在功能开启、未被抑制、状态可见且该屏正是鼠标所在屏时显示呼吸。
+    /// 纯决策：返回某副屏当前应显示的覆盖层状态。
+    /// 无可见光晕（如 Hidden / Paused / WorkSafe / 关闭休息绿光时的 Rest*）统一收敛为 Hidden。
     /// </summary>
     public static EdgeOverlayState ResolveVisibleState(
         bool enabled,
         bool suppressAll,
         EdgeOverlayState state,
-        bool isCursorScreen)
+        bool isCursorScreen,
+        bool enableRestEdgeGlow = false)
     {
-        if (!enabled || suppressAll || state == EdgeOverlayState.Hidden || !isCursorScreen)
+        if (!enabled || suppressAll || !isCursorScreen)
         {
             return EdgeOverlayState.Hidden;
         }
 
-        return state;
+        var visual = EdgeOverlayPixelRenderer.ResolveVisual(state, enableRestEdgeGlow);
+        return visual.AlphaFactor > 0 ? state : EdgeOverlayState.Hidden;
     }
 
-    /// <summary>释放资源：关闭所有副屏窗口并清理字典。</summary>
+    /// <summary>纯决策：计算需要关闭回收的陈旧副屏设备键（已拔除显示器或已升为主控屏的显示器）。</summary>
+    public static IReadOnlyList<string> ResolveStaleWindowKeys(
+        IEnumerable<string> cachedKeys,
+        IEnumerable<string> activeDeviceNames,
+        string primaryDeviceName)
+    {
+        var active = activeDeviceNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return cachedKeys
+            .Where(key => !active.Contains(key)
+                || string.Equals(key, primaryDeviceName, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+    }
+
     public void Dispose()
     {
-        // 遍历所有窗口实例
         foreach (var window in _windows.Values)
         {
-            window.Close(); // 关闭单个窗口
+            window.Close();
         }
-        // 清空窗口字典，释放引用
         _windows.Clear();
     }
 
-    /// <summary>关闭已从系统中移除的显示器对应的残留窗口，避免陈旧窗口滞留。</summary>
-    private void CloseStaleWindows()
+    private void CloseStaleWindows(Forms.Screen[] allScreens, string primaryDeviceName)
     {
-        var currentDevices = Forms.Screen.AllScreens
-            .Select(s => s.DeviceName)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (_windows.Count == 0)
+        {
+            return;
+        }
 
-        var staleKeys = _windows.Keys
-            .Where(key => !currentDevices.Contains(key))
-            .ToList();
+        var staleKeys = ResolveStaleWindowKeys(
+            _windows.Keys,
+            allScreens.Select(s => s.DeviceName),
+            primaryDeviceName);
 
         foreach (var key in staleKeys)
         {
@@ -112,20 +156,25 @@ public sealed class SecondaryMonitorFlashService : IDisposable
         }
     }
 
-    // 从字典获取窗口，如果不存在则创建新窗口
     private EdgeOverlayWindow GetOrCreate(string key)
     {
-        // 尝试从内部字典中获取与键关联的窗口
         if (_windows.TryGetValue(key, out var window))
         {
-            // 如果找到，直接返回现有实例
             return window;
         }
 
-        // 未找到现有窗口，创建一个新的实例
         window = new EdgeOverlayWindow();
-        // 将新创建的窗口存储到字典中，以便后续使用相同键检索
         _windows[key] = window;
         return window;
+    }
+
+    private static Forms.Screen? GetCursorScreen()
+    {
+        if (Win32Native.TryGetCursorPosition(out var pt))
+        {
+            return Forms.Screen.FromPoint(new Point(pt.X, pt.Y));
+        }
+
+        return null;
     }
 }

@@ -242,10 +242,10 @@ internal static class Program
           dotnet run --project ElasticBreath.DemoRenderer -c Release
 
           # 用自定义背景图生成（命令行模式）
-          dotnet run --project ElasticBreath.DemoRenderer -c Release -- --bg D:\wallpapers\1.jpg
+          dotnet run --project ElasticBreath.DemoRenderer -c Release -- --bg ./wallpaper.jpg
 
           # 指定输出目录
-          dotnet run --project ElasticBreath.DemoRenderer -c Release -- --bg bg.jpg --out D:\out
+          dotnet run --project ElasticBreath.DemoRenderer -c Release -- --bg ./wallpaper.jpg --out ./out
 
           # 复现 1920x1080 实机厚度（演示图默认 80 是按 960x540 比例减半）
           dotnet run --project ElasticBreath.DemoRenderer -c Release -- --thickness 160
@@ -303,7 +303,7 @@ internal static class Program
 
         foreach (var state in states)
         {
-            var visual = EdgeOverlayPixelRenderer.ResolveVisual(state);
+            var visual = EdgeOverlayPixelRenderer.ResolveVisual(state, enableRestEdgeGlow: true);
             // 选取脉冲峰值相位（wave = 1.0），让截图呈现该状态最具代表性的强度
             var elapsed = visual.PulsePeriod > 0
                 ? TimeSpan.FromSeconds(visual.PulsePeriod * 0.25)
@@ -312,7 +312,11 @@ internal static class Program
                 visual.AlphaFactor, visual.PulsePeriod, visual.Blink, elapsed);
             var alpha = (byte)Math.Clamp(BaseOpacity * factor * 255, 0, 255);
 
-            using var bmp = RenderCompositedFrame(bgBytes, visual.R, visual.G, visual.B, alpha, showTopProgress: false, topProgressRatio: 0, thickness);
+            using var bmp = RenderCompositedFrame(
+                bgBytes, visual.R, visual.G, visual.B, alpha,
+                enableEdgeGlow: visual.AlphaFactor > 0,
+                showTopProgress: false, topProgressRatio: 0,
+                barVisual: default, thickness);
             var path = Path.Combine(outDir, $"state-{StateToKebab(state)}{suffix}.png");
             bmp.Save(path, ImageFormat.Png);
             Console.WriteLine($"  -> {Path.GetFileName(path)}  ({state}, alpha={alpha})");
@@ -320,58 +324,67 @@ internal static class Program
     }
 
     // ----------------------------------------------------------------
-    // 2. 顶部进度条五联对比 PNG
+    // 2. 顶部进度条六联对比 PNG（含 WorkSafe 仅进度条 + Warning 进度条）
     // ----------------------------------------------------------------
 
     private static void GenerateTopProgressGrid(string outDir, byte[] bgBytes, string suffix, int thickness)
     {
-        var ratios = new[] { 0.0, 0.25, 0.5, 0.75, 1.0 };
-        var panelHeight = 60;        // 只截顶部一段，足以呈现进度条与上边缘光晕（按 960x540 比例缩放）
-        var gap = 12;
-        var labelHeight = 18;
-        var totalHeight = ratios.Length * panelHeight + (ratios.Length - 1) * gap + labelHeight * ratios.Length;
-        var grid = new Bitmap(Width, totalHeight, PixelFormat.Format32bppArgb);
+        var samples = new (EdgeOverlayState State, double Ratio, string Label)[]
+        {
+            (EdgeOverlayState.WorkSafe, 0.35, "work-safe (bar only) = 35%"),
+            (EdgeOverlayState.Warning, 0.0, "warning top progress = 0%"),
+            (EdgeOverlayState.Warning, 0.25, "warning top progress = 25%"),
+            (EdgeOverlayState.Warning, 0.50, "warning top progress = 50%"),
+            (EdgeOverlayState.Warning, 0.75, "warning top progress = 75%"),
+            (EdgeOverlayState.Warning, 1.0, "warning top progress = 100%")
+        };
+        const int panelHeight = 60;
+        const int gap = 12;
+        const int labelHeight = 18;
+        var totalHeight = (samples.Length * panelHeight) + ((samples.Length - 1) * gap) + (labelHeight * samples.Length);
+        using var grid = new Bitmap(Width, totalHeight, PixelFormat.Format32bppArgb);
 
         using (var g = Graphics.FromImage(grid))
         {
             g.Clear(Color.FromArgb(20, 20, 28));
 
             using var font = new Font("Segoe UI", 12, FontStyle.Regular, GraphicsUnit.Pixel);
-            var labelBrush = new SolidBrush(Color.FromArgb(220, 220, 230));
-            var labelFormat = new StringFormat
+            using var labelBrush = new SolidBrush(Color.FromArgb(220, 220, 230));
+            using var labelFormat = new StringFormat
             {
                 Alignment = StringAlignment.Center,
                 LineAlignment = StringAlignment.Center
             };
 
-            for (var i = 0; i < ratios.Length; i++)
+            for (var i = 0; i < samples.Length; i++)
             {
                 var y = i * (panelHeight + gap + labelHeight);
-
-                // 渲染一帧：上边缘光晕 + 进度条，截取顶部 panelHeight 像素
-                var visual = EdgeOverlayPixelRenderer.ResolveVisual(EdgeOverlayState.Warning);
-                var factor = EdgeOverlayPixelRenderer.ComputeOpacityFactor(
-                    visual.AlphaFactor, visual.PulsePeriod, visual.Blink, TimeSpan.FromSeconds(visual.PulsePeriod * 0.25));
-                var alpha = (byte)Math.Clamp(BaseOpacity * factor * 255, 0, 255);
-
-                using var frame = RenderCompositedFrame(bgBytes, visual.R, visual.G, visual.B, alpha, showTopProgress: true, topProgressRatio: ratios[i], thickness);
-                // 从 frame 中截取顶部 strip
-                using var strip = new Bitmap(Width, panelHeight, PixelFormat.Format32bppArgb);
-                using (var gs = Graphics.FromImage(strip))
+                var sample = samples[i];
+                var visual = EdgeOverlayPixelRenderer.ResolveVisual(sample.State, enableRestEdgeGlow: true);
+                var barVisual = EdgeOverlayPixelRenderer.ResolveProgressBarVisual(sample.State);
+                var hasGlow = visual.AlphaFactor > 0;
+                byte alpha = 0;
+                if (hasGlow)
                 {
-                    gs.DrawImage(frame, new Rectangle(0, 0, Width, panelHeight), new Rectangle(0, 0, Width, panelHeight), GraphicsUnit.Pixel);
+                    var factor = EdgeOverlayPixelRenderer.ComputeOpacityFactor(
+                        visual.AlphaFactor, visual.PulsePeriod, visual.Blink, TimeSpan.FromSeconds(visual.PulsePeriod * 0.25));
+                    alpha = (byte)Math.Clamp(BaseOpacity * factor * 255, 0, 255);
                 }
-                g.DrawImageUnscaled(strip, 0, y);
 
-                // 文本标签
+                using var frame = RenderCompositedFrame(
+                    bgBytes, visual.R, visual.G, visual.B, alpha,
+                    enableEdgeGlow: hasGlow,
+                    showTopProgress: true, topProgressRatio: sample.Ratio,
+                    barVisual: barVisual, thickness);
+                g.DrawImage(frame, new Rectangle(0, y, Width, panelHeight), new Rectangle(0, 0, Width, panelHeight), GraphicsUnit.Pixel);
+
                 var labelRect = new Rectangle(0, y + panelHeight, Width, labelHeight);
-                g.DrawString($"top progress = {ratios[i] * 100:F0}%", font, labelBrush, labelRect, labelFormat);
+                g.DrawString(sample.Label, font, labelBrush, labelRect, labelFormat);
             }
         }
 
         var path = Path.Combine(outDir, $"top-progress-grid{suffix}.png");
         grid.Save(path, ImageFormat.Png);
-        grid.Dispose();
         Console.WriteLine($"  -> {Path.GetFileName(path)}");
     }
 
@@ -384,30 +397,36 @@ internal static class Program
         var state = EdgeOverlayState.Warning;
         var visual = EdgeOverlayPixelRenderer.ResolveVisual(state);
         var period = visual.PulsePeriod > 0 ? visual.PulsePeriod : 3.0;
-        var frameCount = 15;             // 一个周期 15 帧（4fps），平衡流畅度与体积
-        var frameDelayCentiseconds = 20; // 每帧 200ms → 总时长 3s = 一个周期
-        // 主尺寸已为 960x540，GIF 直接用同尺寸，无需再缩小
+        const int frameCount = 15;             // 一个周期 15 帧（5fps），平衡流畅度与体积
+        const int frameDelayCentiseconds = 20; // 每帧 200ms → 总时长 3s = 一个周期
         var frames = new List<Bitmap>(frameCount);
-        for (var i = 0; i < frameCount; i++)
+        try
         {
-            var elapsed = TimeSpan.FromSeconds(period * i / frameCount);
-            var factor = EdgeOverlayPixelRenderer.ComputeOpacityFactor(
-                visual.AlphaFactor, visual.PulsePeriod, visual.Blink, elapsed);
-            var alpha = (byte)Math.Clamp(BaseOpacity * factor * 255, 0, 255);
-            using var full = RenderCompositedFrame(bgBytes, visual.R, visual.G, visual.B, alpha, showTopProgress: false, topProgressRatio: 0, thickness);
-            // 复制一份作为 GIF 帧（RenderCompositedFrame 返回的 Bitmap 后续会被 Dispose）
-            var frame = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
-            using (var g = Graphics.FromImage(frame))
+            for (var i = 0; i < frameCount; i++)
             {
-                g.DrawImage(full, 0, 0, Width, Height);
+                var elapsed = TimeSpan.FromSeconds(period * i / frameCount);
+                var factor = EdgeOverlayPixelRenderer.ComputeOpacityFactor(
+                    visual.AlphaFactor, visual.PulsePeriod, visual.Blink, elapsed);
+                var alpha = (byte)Math.Clamp(BaseOpacity * factor * 255, 0, 255);
+                var frame = RenderCompositedFrame(
+                    bgBytes, visual.R, visual.G, visual.B, alpha,
+                    enableEdgeGlow: true,
+                    showTopProgress: false, topProgressRatio: 0,
+                    barVisual: default, thickness);
+                frames.Add(frame);
             }
-            frames.Add(frame);
-        }
 
-        var path = Path.Combine(outDir, $"pulse-warning{suffix}.gif");
-        SaveAnimatedGif(path, frames, frameDelayCentiseconds);
-        foreach (var f in frames) f.Dispose();
-        Console.WriteLine($"  -> {Path.GetFileName(path)}  ({frameCount} frames, {period:F1}s period, {Width}x{Height})");
+            var path = Path.Combine(outDir, $"pulse-warning{suffix}.gif");
+            SaveAnimatedGif(path, frames, frameDelayCentiseconds);
+            Console.WriteLine($"  -> {Path.GetFileName(path)}  ({frameCount} frames, {period:F1}s period, {Width}x{Height})");
+        }
+        finally
+        {
+            foreach (var f in frames)
+            {
+                f.Dispose();
+            }
+        }
     }
 
     // ----------------------------------------------------------------
@@ -419,24 +438,24 @@ internal static class Program
     /// 返回的 Bitmap 像素与实机 Layered Window 输出像素级一致（除背景不同）。
     /// 背景字节数组会被复制一份，避免多次调用间互相污染。
     /// </summary>
-    private static Bitmap RenderCompositedFrame(byte[] bgBytes, byte r, byte g, byte b, byte alpha,
-        bool showTopProgress, double topProgressRatio, int thickness)
+    private static Bitmap RenderCompositedFrame(
+        byte[] bgBytes,
+        byte r, byte g, byte b, byte alpha,
+        bool enableEdgeGlow,
+        bool showTopProgress,
+        double topProgressRatio,
+        ProgressBarVisual barVisual,
+        int thickness)
     {
-        // 复制一份背景，因为 CompositeOnto 会就地修改
         var background = (byte[])bgBytes.Clone();
         var overlay = new byte[Width * Height * 4];
 
-        unsafe
-        {
-            fixed (byte* p = overlay)
-            {
-                EdgeOverlayPixelRenderer.Render(
-                    p, Width, Height,
-                    r, g, b, alpha,
-                    thickness, enableEdgeGlow: true,
-                    showTopProgress, topProgressRatio);
-            }
-        }
+        EdgeOverlayPixelRenderer.Render(
+            overlay, Width, Height,
+            r, g, b, alpha,
+            thickness, enableEdgeGlow,
+            showTopProgress, topProgressRatio,
+            barVisual);
 
         CompositeOnto(background, overlay);
         return BytesToBitmap(background);
@@ -589,22 +608,29 @@ internal static class Program
         first.SetPropertyItem(CreatePropertyItem(0x5101, 7, new byte[] { 0, 0, 0, 0 }));
 
         // 第一帧
-        var firstParams = new EncoderParameters(1);
-        firstParams.Param[0] = new EncoderParameter(Encoder.SaveFlag, (long)EncoderValue.MultiFrame);
-        first.Save(path, gifEncoder, firstParams);
+        using (var firstParams = new EncoderParameters(1))
+        using (var firstParam = new EncoderParameter(Encoder.SaveFlag, (long)EncoderValue.MultiFrame))
+        {
+            firstParams.Param[0] = firstParam;
+            first.Save(path, gifEncoder, firstParams);
+        }
 
         // 后续帧
         for (var i = 1; i < frames.Count; i++)
         {
-            var addParams = new EncoderParameters(1);
-            addParams.Param[0] = new EncoderParameter(Encoder.SaveFlag, (long)EncoderValue.FrameDimensionTime);
+            using var addParams = new EncoderParameters(1);
+            using var addParam = new EncoderParameter(Encoder.SaveFlag, (long)EncoderValue.FrameDimensionTime);
+            addParams.Param[0] = addParam;
             first.SaveAdd(frames[i], addParams);
         }
 
         // 收尾
-        var flushParams = new EncoderParameters(1);
-        flushParams.Param[0] = new EncoderParameter(Encoder.SaveFlag, (long)EncoderValue.Flush);
-        first.SaveAdd(flushParams);
+        using (var flushParams = new EncoderParameters(1))
+        using (var flushParam = new EncoderParameter(Encoder.SaveFlag, (long)EncoderValue.Flush))
+        {
+            flushParams.Param[0] = flushParam;
+            first.SaveAdd(flushParams);
+        }
     }
 
     /// <summary>
@@ -640,6 +666,7 @@ internal static class Program
     private static string StateToKebab(EdgeOverlayState state) => state switch
     {
         EdgeOverlayState.Hidden => "hidden",
+        EdgeOverlayState.WorkSafe => "work-safe",
         EdgeOverlayState.Warning => "warning",
         EdgeOverlayState.Hard => "hard",
         EdgeOverlayState.RestBase => "rest-base",
