@@ -30,11 +30,9 @@ public sealed class SettingsStore
         { "idleToWorkDetectSeconds", "idleToWorkDetectSeconds" },
         { "restToWorkDetectSeconds", "restToWorkDetectSeconds" },
         { "smartDetectGapSeconds", "smartDetectGapSeconds" },
-        { "autoTransitionCountdownSeconds", "autoTransitionCountdownSeconds" },
         { "cornerHoverSeconds", "cornerHoverSeconds" },
         { "glowMaxThicknessPixels", "glowMaxThicknessPixels" },
         { "overlayOpacity", "overlayOpacity" },
-        { "reminderVolumePercent", "reminderVolumePercent" },
         { "reTopmostIntervalSeconds", "reTopmostIntervalSeconds" }
     };
 

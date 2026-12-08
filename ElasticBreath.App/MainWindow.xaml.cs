@@ -29,6 +29,7 @@ public partial class MainWindow : Window
     private readonly EdgeOverlayWindow _overlayWindow;
     private readonly ToastWindow _toastWindow;
     private readonly CornerIndicatorWindow _cornerIndicator;
+    private readonly System.Windows.Threading.DispatcherTimer _engineTickTimer;
     private readonly System.Windows.Threading.DispatcherTimer _cornerPollTimer;
 
     private Forms.NotifyIcon? _trayIcon;
@@ -65,25 +66,35 @@ public partial class MainWindow : Window
         _overlayWindow = new EdgeOverlayWindow();
         // 初始化提示消息窗口
         _toastWindow = new ToastWindow();
-        // 初始化左上角角落触发的视觉指示圆
         _cornerIndicator = new CornerIndicatorWindow();
-        // 初始化屏幕角落轮询定时器，每250毫秒检查一次鼠标位置
+        _engineTickTimer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(1)
+        };
         _cornerPollTimer = new System.Windows.Threading.DispatcherTimer
         {
             Interval = TimeSpan.FromMilliseconds(250)
         };
 
-        // 订阅引擎状态快照更新事件
         _engine.SnapshotChanged += OnSnapshotChanged;
-        // 订阅角落轮询定时器的触发事件
+        _engineTickTimer.Tick += (_, _) => _engine.Tick();
         _cornerPollTimer.Tick += OnCornerPollTimerTick;
-        // 订阅会话锁定状态变更事件，并通知引擎处理会话切换
-        _sessionMonitor.SessionLockChanged += (_, locked) => _engine.HandleSessionSwitch(locked);
+        _sessionMonitor.SessionEventOccurred += OnSessionEventOccurred;
 
-        // 订阅窗口生命周期事件
         Loaded += OnLoaded;
         Closing += OnClosing;
         Closed += OnClosed;
+    }
+
+    private void OnSessionEventOccurred(object? sender, SessionEventKind kind)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            _ = Dispatcher.BeginInvoke(() => _engine.HandleSessionEvent(kind));
+            return;
+        }
+
+        _engine.HandleSessionEvent(kind);
     }
 
     /// <summary>
@@ -97,9 +108,8 @@ public partial class MainWindow : Window
         InitializeTrayIcon();
         // 应用本地化设置，根据当前区域调整界面语言
         ApplyLocalization();
-        // 启动数据处理引擎
         _engine.Start();
-        // 启动角落检测的轮询计时器，用于监控窗口位置
+        _engineTickTimer.Start();
         _cornerPollTimer.Start();
         // 使用引擎的快照数据渲染初始界面状态
         RenderSnapshot(_engine.Snapshot);
@@ -160,11 +170,8 @@ public partial class MainWindow : Window
     /// </summary>
     private void OnClosed(object? sender, EventArgs e)
     {
-        // 停止角落位置轮询计时器
+        _engineTickTimer.Stop();
         _cornerPollTimer.Stop();
-        // 释放图形处理引擎资源
-        _engine.Dispose();
-        // 关闭覆盖窗口
         _overlayWindow.Close();
         // 关闭提示窗口
         _toastWindow.Close();
@@ -377,29 +384,21 @@ public partial class MainWindow : Window
         // 设置今日工作和休息时间
         TodayWorkText.Text = _localization.Tf("today.work", FormatDuration(snapshot.TotalWorkingToday, false));
         TodayRestText.Text = _localization.Tf("today.rest", FormatDuration(snapshot.TotalRestingToday, false));
-        // 根据提醒是否暂停，切换按钮文本
-        PauseRemindersButton.Content = snapshot.RemindersPaused
-            ? _localization.T("button.resume_reminders")
-            : _localization.T("button.pause_reminders");
+        PauseRemindersButton.Content = snapshot.State == ElasticBreathState.Paused
+            ? _localization.T("button.resume_work")
+            : _localization.T("button.pause_work");
 
-        /* 根据当前状态动态切换按钮文本：
-           - 工作中 → "暂停"，休息中 → "暂停"
-           - 暂停中 → 只有暂停前对应的按钮显示"继续"，另一个显示"开始工作/开始休息"
-           - 其他状态 → "开始工作"/"开始休息" */
         if (snapshot.State == ElasticBreathState.Paused)
         {
-            // 暂停状态：根据暂停前的状态决定按钮文本
-            var fromWorking = snapshot.StateBeforePause == ElasticBreathState.Working;
-            StartWorkButton.Content = fromWorking
+            StartWorkButton.Content = snapshot.StateBeforePause == ElasticBreathState.Working
                 ? _localization.T("button.resume_work")
                 : _localization.T("button.start_work");
-            StartRestButton.Content = fromWorking
-                ? _localization.T("button.start_rest")
-                : _localization.T("button.resume_rest");
+            StartRestButton.Content = snapshot.StateBeforePause == ElasticBreathState.Resting
+                ? _localization.T("button.resume_rest")
+                : _localization.T("button.start_rest");
         }
         else
         {
-            // 非暂停状态：根据当前状态切换按钮文本
             StartWorkButton.Content = snapshot.State == ElasticBreathState.Working
                 ? _localization.T("button.pause_work")
                 : _localization.T("button.start_work");
@@ -408,52 +407,33 @@ public partial class MainWindow : Window
                 : _localization.T("button.start_rest");
         }
 
-        // 检查是否有待处理的状态转换
-        if (snapshot.PendingTransition is null)
-        {
-            PendingText.Text = _localization.T("pending.none");
-        }
-        else
-        {
-            // 计算剩余秒数并显示转换信息
-            var seconds = Math.Max(0, (int)Math.Ceiling(snapshot.PendingTransition.Remaining.TotalSeconds));
-            PendingText.Text = _localization.Tf("pending.format", ResolveTransitionText(snapshot.PendingTransition.Kind), seconds);
-        }
-
-        /* 显示智能检测探测进度（如"持续活动 2s/4s 后开始工作"） */
+        PendingText.Text = string.Empty;
         if (snapshot.DetectionProbe is not null)
         {
-            // 计算探测进度
             var probeElapsed = (int)Math.Floor(snapshot.DetectionProbe.Elapsed.TotalSeconds);
             var probeRequired = (int)Math.Ceiling(snapshot.DetectionProbe.Required.TotalSeconds);
             PendingText.Text = _localization.Tf(snapshot.DetectionProbe.MessageKey, probeElapsed, probeRequired);
         }
 
-        // 如果会话被锁定，显示锁定状态
         if (snapshot.SessionLocked)
         {
             PendingText.Text = _localization.T("status.session_locked");
         }
 
-        // 根据当前状态获取已用时间
-        var elapsed = snapshot.State switch
-        {
-            ElasticBreathState.Resting => snapshot.RestingCycleElapsed,
-            _ => snapshot.WorkingCycleElapsed
-        };
-        // 格式化并显示时间
+        var showRestElapsed = snapshot.State == ElasticBreathState.Resting
+            || (snapshot.State == ElasticBreathState.Paused && snapshot.StateBeforePause == ElasticBreathState.Resting);
+        var elapsed = showRestElapsed ? snapshot.RestingCycleElapsed : snapshot.WorkingCycleElapsed;
         TimerText.Text = FormatDuration(elapsed, true);
-        // 显示压力文本
         PressureText.Text = _localization.Tf("pressure.prefix", ResolvePressureText(snapshot));
 
-        // 计算进度比例
         var progress = snapshot.State switch
         {
             ElasticBreathState.Working => snapshot.WorkingProgressRatio(_settings.MaxWorkThreshold),
             ElasticBreathState.Resting => snapshot.RestingProgressRatio(_settings.RestOvertimeThreshold),
+            ElasticBreathState.Paused when snapshot.StateBeforePause == ElasticBreathState.Working => snapshot.WorkingProgressRatio(_settings.MaxWorkThreshold),
+            ElasticBreathState.Paused when snapshot.StateBeforePause == ElasticBreathState.Resting => snapshot.RestingProgressRatio(_settings.RestOvertimeThreshold),
             _ => 0
         };
-        // 更新进度弧的颜色和几何形状
         ProgressArc.Stroke = new SolidColorBrush(ResolveProgressColor(snapshot));
         ProgressArc.Data = BuildArcGeometry(new System.Windows.Point(140, 140), 106, progress);
     }
@@ -475,27 +455,24 @@ public partial class MainWindow : Window
         // 根据设置配置覆盖窗口的定期置顶行为
         _overlayWindow.ConfigureReTopmost(_settings.EnablePeriodicReTopmost, _settings.ReTopmostIntervalSeconds);
 
-        // 判断是否因全屏应用而需隐藏覆盖窗口（根据设置和当前前台全屏状态）
         var hideForFullscreen = _settings.FullscreenHideMode && _displayTargetService.IsFullscreenForeground(targetScreen, _mainWindowHandle);
-        // 根据快照解析覆盖窗口应显示的状态
-        var overlayState = ResolveOverlayState(snapshot);
-        // 根据当前呼吸状态计算顶部进度条比例
+        var overlayState = ResolveOverlayState(snapshot, _settings.EnableRestEdgeGlow);
+        var showTopProgress = ResolveShowTopProgress(snapshot, _settings);
         var topProgressRatio = snapshot.State switch
         {
-            ElasticBreathState.Working => snapshot.WorkingProgressRatio(_settings.MaxWorkThreshold), // 工作状态：计算工作进度
-            ElasticBreathState.Resting => snapshot.RestingProgressRatio(_settings.RestOvertimeThreshold), // 休息状态：计算休息进度
-            _ => 0 // 其他状态：进度为0
+            ElasticBreathState.Working => snapshot.WorkingProgressRatio(_settings.MaxWorkThreshold),
+            ElasticBreathState.Resting => snapshot.RestingProgressRatio(_settings.RestOvertimeThreshold),
+            _ => 0
         };
 
-        // 更新覆盖窗口的显示状态和样式
         _overlayWindow.UpdateOverlay(
-            overlayState, // 覆盖窗口状态
-            _settings.EnableEdgeGlow, // 是否启用边缘发光
-            _settings.EnableTopProgressBar, // 是否启用顶部进度条
-            topProgressRatio, // 顶部进度条比例
-            ResolveGlowThickness(snapshot), // 根据快照解析发光厚度
-            _settings.OverlayOpacity, // 覆盖窗口不透明度
-            hideForFullscreen); // 是否因全屏而隐藏
+            overlayState,
+            _settings.EnableEdgeGlow,
+            showTopProgress,
+            topProgressRatio,
+            ResolveGlowThickness(snapshot),
+            _settings.OverlayOpacity,
+            hideForFullscreen);
 
         // 更新副屏呼吸提醒：鼠标不在主控屏时，在鼠标所在的副屏上显示与主屏一致的呼吸边框
         _secondaryFlashService.Update(
@@ -612,46 +589,38 @@ public partial class MainWindow : Window
             _ => _localization.T("pressure.idle")
         };
 
-    /// <summary>
-    /// 根据给定的 PendingTransitionKind 类型，返回对应的本地化过渡文本。
-    /// </summary>
-    /// <param name="kind">待处理过渡的类型枚举。</param>
-    /// <returns>对应过渡类型的本地化文本。</returns>
-    private string ResolveTransitionText(PendingTransitionKind kind)
-        // 使用 switch 表达式解析过渡类型，返回相应的本地化字符串
-        => kind switch
-        {
-            PendingTransitionKind.IdleToWorking => _localization.T("transition.idle_to_working"), // 从空闲到工作的过渡
-            PendingTransitionKind.WorkingToPaused => _localization.T("transition.working_to_paused"), // 从工作到暂停的过渡
-            PendingTransitionKind.PausedToWorking => _localization.T("transition.paused_to_working"), // 从暂停到工作的过渡
-            PendingTransitionKind.WorkingToResting => _localization.T("transition.working_to_resting"), // 从工作到休息的过渡
-            PendingTransitionKind.RestingToWorking => _localization.T("transition.resting_to_working"), // 从休息到工作的过渡
-            _ => kind.ToString() // 默认分支：返回枚举值的字符串表示
-        };
-
-    /// <summary>
-    /// 根据引擎快照状态，解析并返回对应的UI覆盖层状态。
-    /// </summary>
-    /// <param name="snapshot">包含引擎当前状态的快照对象。</param>
-    /// <returns>与快照中状态对应的覆盖层枚举值。</returns>
-    private static EdgeOverlayState ResolveOverlayState(EngineSnapshot snapshot)
+    private static bool ResolveShowTopProgress(EngineSnapshot snapshot, ElasticBreathSettings settings)
         => snapshot.State switch
         {
-            // 当处于工作状态且工作压力为警告级别时，返回警告状态
+            ElasticBreathState.Working when snapshot.WorkingPressure == WorkingPressureLevel.Safe
+                => settings.EnableTopProgressBarInWork && settings.EnableTopProgressBarInWorkSafe,
+            ElasticBreathState.Working => settings.EnableTopProgressBarInWork,
+            ElasticBreathState.Resting => settings.EnableTopProgressBarInRest,
+            _ => false
+        };
+
+    private static EdgeOverlayState ResolveOverlayState(EngineSnapshot snapshot, bool enableRestEdgeGlow)
+    {
+        if (snapshot.State == ElasticBreathState.Resting)
+        {
+            // Q4: 手动开启休息绿晕后，检测到归来活动的首秒即刻隐藏休息绿晕
+            if (!enableRestEdgeGlow || snapshot.DetectionProbe is not null)
+            {
+                return EdgeOverlayState.Hidden;
+            }
+        }
+
+        return snapshot.State switch
+        {
             ElasticBreathState.Working when snapshot.WorkingPressure == WorkingPressureLevel.Warning => EdgeOverlayState.Warning,
-            // 当处于工作状态且工作压力为高强度级别时，返回高强度状态
             ElasticBreathState.Working when snapshot.WorkingPressure == WorkingPressureLevel.Hard => EdgeOverlayState.Hard,
-            // 当处于休息状态且休息压力为基准级别时，返回基准休息状态
             ElasticBreathState.Resting when snapshot.RestPressure == RestPressureLevel.Base => EdgeOverlayState.RestBase,
-            // 当处于休息状态且休息压力为弹性级别时，返回弹性休息状态
             ElasticBreathState.Resting when snapshot.RestPressure == RestPressureLevel.Elastic => EdgeOverlayState.RestElastic,
-            // 当处于休息状态且休息压力为超时级别时，返回超时休息状态
             ElasticBreathState.Resting when snapshot.RestPressure == RestPressureLevel.Overtime => EdgeOverlayState.RestOvertime,
-            // 当处于暂停状态时，返回暂停状态
             ElasticBreathState.Paused => EdgeOverlayState.Paused,
-            // 其他所有未匹配的情况，返回隐藏状态
             _ => EdgeOverlayState.Hidden
         };
+    }
 
     /// <summary>
     /// 根据弹性呼吸引擎的快照信息，解析并返回相应的进度条颜色。
@@ -750,80 +719,43 @@ public partial class MainWindow : Window
         return new System.Windows.Point(center.X + (radius * Math.Cos(rad)), center.Y + (radius * Math.Sin(rad)));
     }
 
-    /// <summary>
-    /// 处理开始工作按钮的点击事件。根据引擎的当前状态执行相应操作，如暂停、恢复或开始工作。
-    /// </summary>
     private void StartWorkButton_Click(object sender, RoutedEventArgs e)
     {
-        // 根据引擎的当前状态执行不同的操作
-        switch (_engine.Snapshot.State)
+        if (_engine.Snapshot.State == ElasticBreathState.Working)
         {
-            case ElasticBreathState.Working:
-                // 当前状态为工作中，执行暂停操作
-                _engine.PauseFromWorking();
-                break;
-            case ElasticBreathState.Paused:
-                // 当前状态为暂停中，检查暂停前的状态
-                if (_engine.Snapshot.StateBeforePause == ElasticBreathState.Working)
-                {
-                    /* 从工作暂停 → 继续工作 */
-                    _engine.ResumeWorking();
-                }
-                else
-                {
-                    /* 从休息暂停 → 直接开始工作（切换状态） */
-                    _engine.StartWorkingManual();
-                }
-                break;
-            default:
-                // 默认状态或其他状态，直接开始工作
-                _engine.StartWorkingManual();
-                break;
+            _engine.Pause();
+        }
+        else
+        {
+            _engine.StartWorkingManual();
         }
     }
 
-    /// <summary>
-    /// 处理开始休息按钮的点击事件，根据引擎的当前状态决定操作：如果正在休息则暂停，如果已暂停则根据之前状态恢复或开始休息，其他状态则手动开始休息。
-    /// </summary>
     private void StartRestButton_Click(object sender, RoutedEventArgs e)
     {
-        // 根据引擎快照的状态执行不同操作
-        switch (_engine.Snapshot.State)
+        if (_engine.Snapshot.State == ElasticBreathState.Resting)
         {
-            // 当状态为休息时，暂停休息
-            case ElasticBreathState.Resting:
-                _engine.PauseFromResting();
-                break;
-            // 当状态为暂停时
-            case ElasticBreathState.Paused:
-                // 检查暂停前的状态
-                if (_engine.Snapshot.StateBeforePause == ElasticBreathState.Resting)
-                {
-                    /* 从休息暂停 → 继续休息 */
-                    _engine.ResumeResting();
-                }
-                else
-                {
-                    /* 从工作暂停 → 直接开始休息（切换状态） */
-                    _engine.StartRestingManual();
-                }
-                break;
-            // 对于其他状态，手动开始休息
-            default:
-                _engine.StartRestingManual();
-                break;
+            _engine.Pause();
+        }
+        else
+        {
+            _engine.StartRestingManual();
         }
     }
 
-    /// <summary>
-    /// 处理停止按钮点击事件，将引擎设置为闲置状态。
-    /// </summary>
     private void StopButton_Click(object sender, RoutedEventArgs e) => _engine.StopToIdle();
 
-    /// <summary>
-    /// 处理暂停提醒按钮点击事件，切换提醒的暂停状态。
-    /// </summary>
-    private void PauseRemindersButton_Click(object sender, RoutedEventArgs e) => _engine.SetRemindersPaused(!_engine.Snapshot.RemindersPaused); // 取反当前暂停状态以切换
+    private void PauseRemindersButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_engine.Snapshot.State == ElasticBreathState.Paused)
+        {
+            _engine.Resume();
+        }
+        else
+        {
+            _engine.Pause();
+        }
+    }
 
     /// <summary>
     /// 处理打开设置按钮点击事件，显示设置窗口并应用设置。

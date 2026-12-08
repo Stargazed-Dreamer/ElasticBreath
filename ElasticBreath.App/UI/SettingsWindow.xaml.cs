@@ -40,11 +40,9 @@ public partial class SettingsWindow : Window
         _errors[IdleToWorkDetectBox] = IdleToWorkDetectError;
         _errors[RestToWorkDetectBox] = RestToWorkDetectError;
         _errors[SmartDetectGapBox] = SmartDetectGapError;
-        _errors[AutoCountdownBox] = AutoCountdownError;
         _errors[CornerHoverSecondsBox] = CornerHoverSecondsError;
         _errors[GlowMaxPxBox] = GlowMaxPxError;
         _errors[OverlayOpacityBox] = OverlayOpacityError;
-        _errors[VolumeBox] = VolumeError;
         _errors[ReTopmostIntervalBox] = ReTopmostIntervalError;
     }
 
@@ -55,7 +53,6 @@ public partial class SettingsWindow : Window
         InteractionGroup.Header = _localization.T("settings.group.interaction");
         VisualGroup.Header = _localization.T("settings.group.visual");
         DisplayGroup.Header = _localization.T("settings.group.display");
-        AudioGroup.Header = _localization.T("settings.group.audio");
 
         MinWorkLabel.Text = LabeledRange("settings.min_work", ElasticBreathSettings.MinWorkSecondsMin, ElasticBreathSettings.MinWorkSecondsMax);
         MaxWorkLabel.Text = LabeledRange("settings.max_work", ElasticBreathSettings.MaxWorkSecondsMin, ElasticBreathSettings.MaxWorkSecondsMax);
@@ -67,24 +64,23 @@ public partial class SettingsWindow : Window
         IdleToWorkDetectLabel.Text = LabeledRange("settings.idle_to_work_detect", ElasticBreathSettings.IdleToWorkDetectSecondsMin, ElasticBreathSettings.IdleToWorkDetectSecondsMax);
         RestToWorkDetectLabel.Text = LabeledRange("settings.rest_to_work_detect", ElasticBreathSettings.RestToWorkDetectSecondsMin, ElasticBreathSettings.RestToWorkDetectSecondsMax);
         SmartDetectGapLabel.Text = LabeledRange("settings.smart_detect_gap", ElasticBreathSettings.SmartDetectGapSecondsMin, ElasticBreathSettings.SmartDetectGapSecondsMax);
-        AutoCountdownLabel.Text = LabeledRange("settings.auto_countdown", ElasticBreathSettings.AutoTransitionCountdownSecondsMin, ElasticBreathSettings.AutoTransitionCountdownSecondsMax);
         CornerHoverSecondsLabel.Text = _localization.Tf("settings.label_with_range_float", _localization.T("settings.corner_hover_seconds"), ElasticBreathSettings.CornerHoverSecondsMin, ElasticBreathSettings.CornerHoverSecondsMax);
         GlowMaxPxLabel.Text = _localization.T("settings.glow_max_px");
         OverlayOpacityLabel.Text = _localization.T("settings.overlay_opacity");
         ReTopmostIntervalLabel.Text = LabeledRange("settings.re_topmost_interval", ElasticBreathSettings.ReTopmostIntervalSecondsMin, ElasticBreathSettings.ReTopmostIntervalSecondsMax);
         PreferredDisplayLabel.Text = _localization.T("settings.preferred_display");
         LanguageLabel.Text = _localization.T("settings.language");
-        VolumeLabel.Text = _localization.T("settings.volume");
         CloseBehaviorLabel.Text = _localization.T("settings.close_behavior");
 
-        TopBarToggle.Content = _localization.T("settings.enable_top_bar");
+        TopBarWorkToggle.Content = _localization.T("settings.enable_top_bar_work");
+        TopBarWorkSafeToggle.Content = _localization.T("settings.enable_top_bar_work_safe");
+        TopBarRestToggle.Content = _localization.T("settings.enable_top_bar_rest");
         EdgeGlowToggle.Content = _localization.T("settings.enable_edge_glow");
+        RestEdgeGlowToggle.Content = _localization.T("settings.enable_rest_edge_glow");
         CornerHoverToggle.Content = _localization.T("settings.enable_corner_hover");
         FullscreenHideToggle.Content = _localization.T("settings.fullscreen_hide");
         ReTopmostToggle.Content = _localization.T("settings.enable_re_topmost");
         SecondaryFlashToggle.Content = _localization.T("settings.secondary_flash");
-        SoundToggle.Content = _localization.T("settings.enable_sound");
-        FullscreenBeepToggle.Content = _localization.T("settings.fullscreen_beep");
 
         ApplyButton.Content = _localization.T("settings.apply");
         SaveButton.Content = _localization.T("settings.save");
@@ -142,26 +138,41 @@ public partial class SettingsWindow : Window
         IdleToWorkDetectBox.Text = GetRawOrValue("idleToWorkDetectSeconds", _settings.IdleToWorkDetectSeconds);
         RestToWorkDetectBox.Text = GetRawOrValue("restToWorkDetectSeconds", _settings.RestToWorkDetectSeconds);
         SmartDetectGapBox.Text = GetRawOrValue("smartDetectGapSeconds", _settings.SmartDetectGapSeconds);
-        AutoCountdownBox.Text = GetRawOrValue("autoTransitionCountdownSeconds", _settings.AutoTransitionCountdownSeconds);
         CornerHoverSecondsBox.Text = GetRawOrValue("cornerHoverSeconds", _settings.CornerHoverSeconds);
         GlowMaxPxBox.Text = GetRawOrValue("glowMaxThicknessPixels", _settings.GlowMaxThicknessPixels);
         OverlayOpacityBox.Text = GetRawOrValue("overlayOpacity", _settings.OverlayOpacity);
-        VolumeBox.Text = GetRawOrValue("reminderVolumePercent", _settings.ReminderVolumePercent);
         ReTopmostIntervalBox.Text = GetRawOrValue("reTopmostIntervalSeconds", _settings.ReTopmostIntervalSeconds);
 
-        TopBarToggle.IsChecked = _settings.EnableTopProgressBar;
+        TopBarWorkToggle.IsChecked = _settings.EnableTopProgressBarInWork;
+        TopBarWorkSafeToggle.IsChecked = _settings.EnableTopProgressBarInWork && _settings.EnableTopProgressBarInWorkSafe;
+        TopBarRestToggle.IsChecked = _settings.EnableTopProgressBarInRest;
+        UpdateTopBarSafeToggleState();
         EdgeGlowToggle.IsChecked = _settings.EnableEdgeGlow;
+        RestEdgeGlowToggle.IsChecked = _settings.EnableRestEdgeGlow;
         CornerHoverToggle.IsChecked = _settings.EnableCornerHover;
         FullscreenHideToggle.IsChecked = _settings.FullscreenHideMode;
         ReTopmostToggle.IsChecked = _settings.EnablePeriodicReTopmost;
         SecondaryFlashToggle.IsChecked = _settings.EnableSecondaryMonitorFlash;
-        SoundToggle.IsChecked = _settings.EnableSound;
-        FullscreenBeepToggle.IsChecked = _settings.EnableFullscreenFallbackBeep;
 
         LanguageBox.SelectedItem = _settings.Language;
         PreferredDisplayBox.SelectedValue = string.IsNullOrWhiteSpace(_settings.PreferredDisplay) ? "auto" : _settings.PreferredDisplay;
         CloseBehaviorBox.SelectedValue = _settings.CloseBehaviorOnMainWindowClose;
         _isLoading = false;
+    }
+
+    private void TopBarWorkToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        UpdateTopBarSafeToggleState();
+    }
+
+    private void UpdateTopBarSafeToggleState()
+    {
+        var workEnabled = TopBarWorkToggle.IsChecked == true;
+        TopBarWorkSafeToggle.IsEnabled = workEnabled;
+        if (!workEnabled)
+        {
+            TopBarWorkSafeToggle.IsChecked = false;
+        }
     }
 
     private void AnyInputChanged(object sender, Controls.TextChangedEventArgs e)
@@ -216,14 +227,11 @@ public partial class SettingsWindow : Window
         _settings.IdleToWorkDetectSeconds = ReadInt(IdleToWorkDetectBox);
         _settings.RestToWorkDetectSeconds = ReadInt(RestToWorkDetectBox);
         _settings.SmartDetectGapSeconds = ReadInt(SmartDetectGapBox);
-        _settings.AutoTransitionCountdownSeconds = ReadInt(AutoCountdownBox);
         _settings.CornerHoverSeconds = ReadDouble(CornerHoverSecondsBox);
         _settings.GlowMaxThicknessPixels = ReadInt(GlowMaxPxBox);
         _settings.OverlayOpacity = ReadDouble(OverlayOpacityBox);
-        _settings.ReminderVolumePercent = ReadInt(VolumeBox);
         _settings.ReTopmostIntervalSeconds = ReadInt(ReTopmostIntervalBox);
 
-        /* 保存用户输入的原始表达式文本，以便写入 JSON 时保留可读性 */
         _settings.RawExpressions["minWorkSeconds"] = MinWorkBox.Text.Trim();
         _settings.RawExpressions["maxWorkSeconds"] = MaxWorkBox.Text.Trim();
         _settings.RawExpressions["defaultRestSeconds"] = DefaultRestBox.Text.Trim();
@@ -234,24 +242,23 @@ public partial class SettingsWindow : Window
         _settings.RawExpressions["idleToWorkDetectSeconds"] = IdleToWorkDetectBox.Text.Trim();
         _settings.RawExpressions["restToWorkDetectSeconds"] = RestToWorkDetectBox.Text.Trim();
         _settings.RawExpressions["smartDetectGapSeconds"] = SmartDetectGapBox.Text.Trim();
-        _settings.RawExpressions["autoTransitionCountdownSeconds"] = AutoCountdownBox.Text.Trim();
         _settings.RawExpressions["cornerHoverSeconds"] = CornerHoverSecondsBox.Text.Trim();
         _settings.RawExpressions["glowMaxThicknessPixels"] = GlowMaxPxBox.Text.Trim();
         _settings.RawExpressions["overlayOpacity"] = OverlayOpacityBox.Text.Trim();
-        _settings.RawExpressions["reminderVolumePercent"] = VolumeBox.Text.Trim();
         _settings.RawExpressions["reTopmostIntervalSeconds"] = ReTopmostIntervalBox.Text.Trim();
         _settings.Language = LanguageBox.SelectedItem?.ToString() ?? "zh-CN";
         _settings.PreferredDisplay = (PreferredDisplayBox.SelectedValue?.ToString() ?? "auto").Trim();
         _settings.CloseBehaviorOnMainWindowClose = CloseBehaviorBox.SelectedValue is CloseBehavior b ? b : CloseBehavior.MinimizeToTray;
 
-        _settings.EnableTopProgressBar = TopBarToggle.IsChecked == true;
+        _settings.EnableTopProgressBarInWork = TopBarWorkToggle.IsChecked == true;
+        _settings.EnableTopProgressBarInWorkSafe = _settings.EnableTopProgressBarInWork && TopBarWorkSafeToggle.IsChecked == true;
+        _settings.EnableTopProgressBarInRest = TopBarRestToggle.IsChecked == true;
         _settings.EnableEdgeGlow = EdgeGlowToggle.IsChecked == true;
+        _settings.EnableRestEdgeGlow = RestEdgeGlowToggle.IsChecked == true;
         _settings.EnableCornerHover = CornerHoverToggle.IsChecked == true;
         _settings.FullscreenHideMode = FullscreenHideToggle.IsChecked == true;
         _settings.EnablePeriodicReTopmost = ReTopmostToggle.IsChecked == true;
         _settings.EnableSecondaryMonitorFlash = SecondaryFlashToggle.IsChecked == true;
-        _settings.EnableSound = SoundToggle.IsChecked == true;
-        _settings.EnableFullscreenFallbackBeep = FullscreenBeepToggle.IsChecked == true;
         _settings.Sanitize();
         return true;
     }
@@ -271,11 +278,9 @@ public partial class SettingsWindow : Window
         ok &= ValidateInt(IdleToWorkDetectBox, ElasticBreathSettings.IdleToWorkDetectSecondsMin, ElasticBreathSettings.IdleToWorkDetectSecondsMax);
         ok &= ValidateInt(RestToWorkDetectBox, ElasticBreathSettings.RestToWorkDetectSecondsMin, ElasticBreathSettings.RestToWorkDetectSecondsMax);
         ok &= ValidateInt(SmartDetectGapBox, ElasticBreathSettings.SmartDetectGapSecondsMin, ElasticBreathSettings.SmartDetectGapSecondsMax);
-        ok &= ValidateInt(AutoCountdownBox, ElasticBreathSettings.AutoTransitionCountdownSecondsMin, ElasticBreathSettings.AutoTransitionCountdownSecondsMax);
         ok &= ValidateDouble(CornerHoverSecondsBox, ElasticBreathSettings.CornerHoverSecondsMin, ElasticBreathSettings.CornerHoverSecondsMax);
-        ok &= ValidateInt(GlowMaxPxBox, 12, 600);
-        ok &= ValidateDouble(OverlayOpacityBox, 0.1, 0.9);
-        ok &= ValidateInt(VolumeBox, 0, 100);
+        ok &= ValidateInt(GlowMaxPxBox, ElasticBreathSettings.GlowMaxThicknessPixelsMin, ElasticBreathSettings.GlowMaxThicknessPixelsMax);
+        ok &= ValidateDouble(OverlayOpacityBox, ElasticBreathSettings.OverlayOpacityMin, ElasticBreathSettings.OverlayOpacityMax);
 
         if (ok)
         {
@@ -285,6 +290,7 @@ public partial class SettingsWindow : Window
             var restOvertime = ReadInt(OvertimeRestBox);
             var minRest = ReadInt(MinEffectiveRestBox);
             var awayThreshold = ReadInt(AwayThresholdBox);
+            var autoRestIdle = ReadInt(AutoRestIdleBox);
 
             if (maxWork < minWork)
             {
@@ -301,9 +307,10 @@ public partial class SettingsWindow : Window
                 SetError(MinEffectiveRestBox, _localization.T("settings.err.min_effective_le_overtime"));
                 ok = false;
             }
-            if (awayThreshold <= restOvertime)
+            var minAway = Math.Max(minRest, autoRestIdle + 1);
+            if (awayThreshold < minAway)
             {
-                SetError(AwayThresholdBox, _localization.T("settings.err.away_gt_overtime"));
+                SetError(AwayThresholdBox, _localization.Tf("settings.err.away_ge_min", minAway));
                 ok = false;
             }
         }

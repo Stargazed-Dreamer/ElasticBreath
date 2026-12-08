@@ -74,11 +74,6 @@
                             <TextBox x:Name="SmartDetectGapBox" Margin="0,4,0,0" TextChanged="AnyInputChanged"/>
                         </StackPanel>
                         <StackPanel Margin="0,0,10,10">
-                            <TextBlock x:Name="AutoCountdownLabel"/>
-                            <TextBlock x:Name="AutoCountdownError" Foreground="#FFC62929" FontSize="11" HorizontalAlignment="Right"/>
-                            <TextBox x:Name="AutoCountdownBox" Margin="0,4,0,0" TextChanged="AnyInputChanged"/>
-                        </StackPanel>
-                        <StackPanel Margin="0,0,10,10">
                             <TextBlock x:Name="CornerHoverSecondsLabel"/>
                             <TextBlock x:Name="CornerHoverSecondsError" Foreground="#FFC62929" FontSize="11" HorizontalAlignment="Right"/>
                             <TextBox x:Name="CornerHoverSecondsBox" Margin="0,4,0,0" TextChanged="AnyInputChanged"/>
@@ -89,8 +84,11 @@
                 <GroupBox x:Name="VisualGroup" Margin="0,0,0,10">
                     <StackPanel Margin="10">
                         <WrapPanel Margin="0,0,0,8">
-                            <CheckBox x:Name="TopBarToggle" Margin="0,0,18,8"/>
+                            <CheckBox x:Name="TopBarWorkToggle" Margin="0,0,18,8" Checked="TopBarWorkToggle_Changed" Unchecked="TopBarWorkToggle_Changed"/>
+                            <CheckBox x:Name="TopBarWorkSafeToggle" Margin="0,0,18,8"/>
+                            <CheckBox x:Name="TopBarRestToggle" Margin="0,0,18,8"/>
                             <CheckBox x:Name="EdgeGlowToggle" Margin="0,0,18,8"/>
+                            <CheckBox x:Name="RestEdgeGlowToggle" Margin="0,0,18,8"/>
                             <CheckBox x:Name="CornerHoverToggle" Margin="0,0,18,8"/>
                             <CheckBox x:Name="FullscreenHideToggle" Margin="0,0,18,8"/>
                             <CheckBox x:Name="ReTopmostToggle" Margin="0,0,18,8"/>
@@ -131,22 +129,6 @@
                         </StackPanel>
                         <StackPanel Margin="0,0,10,10">
                             <CheckBox x:Name="SecondaryFlashToggle"/>
-                        </StackPanel>
-                    </UniformGrid>
-                </GroupBox>
-
-                <GroupBox x:Name="AudioGroup">
-                    <UniformGrid Columns="2" Margin="10">
-                        <StackPanel Margin="0,0,10,10">
-                            <CheckBox x:Name="SoundToggle"/>
-                        </StackPanel>
-                        <StackPanel Margin="0,0,10,10">
-                            <CheckBox x:Name="FullscreenBeepToggle"/>
-                        </StackPanel>
-                        <StackPanel Margin="0,0,10,10">
-                            <TextBlock x:Name="VolumeLabel"/>
-                            <TextBlock x:Name="VolumeError" Foreground="#FFC62929" FontSize="11" HorizontalAlignment="Right"/>
-                            <TextBox x:Name="VolumeBox" Margin="0,4,0,0" TextChanged="AnyInputChanged"/>
                         </StackPanel>
                     </UniformGrid>
                 </GroupBox>

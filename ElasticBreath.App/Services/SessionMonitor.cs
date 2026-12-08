@@ -1,56 +1,65 @@
-﻿using Microsoft.Win32;
+using Microsoft.Win32;
 
 namespace ElasticBreath.App.Services;
 
 /// <summary>
-/// 监控 Windows 会话锁定和解锁状态变化的类。
-/// 实现了 IDisposable 接口，以确保在对象销毁时正确取消事件订阅。
+/// Windows 会话与电源事件监听器：统一捕获锁屏、切换用户、远程断开以及系统挂起/唤醒事件。
 /// </summary>
-public sealed class SessionMonitor : IDisposable
+public sealed class SessionMonitor : ISessionMonitor
 {
-    /// <summary>
-    /// 初始化会话监视器，订阅系统会话切换事件以捕获锁定和解锁操作。
-    /// </summary>
+    private bool _disposed;
+
     public SessionMonitor()
     {
-        // 订阅系统会话切换事件，以捕获锁定和解锁操作
         SystemEvents.SessionSwitch += OnSessionSwitch;
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
     }
 
-    /// <summary>
-    /// 当会话锁定状态改变时触发的事件。
-    /// 事件参数的布尔值表示会话是否被锁定（true 表示锁定，false 表示解锁）。
-    /// </summary>
-    public event EventHandler<bool>? SessionLockChanged;
+    /// <inheritdoc />
+    public event EventHandler<SessionEventKind>? SessionEventOccurred;
 
-/// <summary>
-    /// 释放资源，取消订阅系统事件以防止内存泄漏。
-    /// </summary>
     public void Dispose()
     {
-        // 取消订阅系统会话切换事件，防止内存泄漏和不必要的事件处理
-        SystemEvents.SessionSwitch -= OnSessionSwitch;
-    }
-
-/// <summary>
-    /// 处理会话切换事件的方法。
-    /// 当会话被锁定或解锁时，触发相应的事件通知。
-    /// </summary>
-    private void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
-    {
-        // 如果会话被锁定
-        if (e.Reason == SessionSwitchReason.SessionLock)
+        if (_disposed)
         {
-            // 触发事件，通知订阅者会话已锁定（参数为 true）
-            SessionLockChanged?.Invoke(this, true);
             return;
         }
 
-        // 如果会话被解锁
-        if (e.Reason == SessionSwitchReason.SessionUnlock)
+        _disposed = true;
+        SystemEvents.SessionSwitch -= OnSessionSwitch;
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+    }
+
+    private void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
+    {
+        switch (e.Reason)
         {
-            // 触发事件，通知订阅者会话已解锁（参数为 false）
-            SessionLockChanged?.Invoke(this, false);
+            case SessionSwitchReason.SessionLock:
+            case SessionSwitchReason.ConsoleDisconnect:
+            case SessionSwitchReason.RemoteDisconnect:
+            case SessionSwitchReason.SessionLogoff:
+                SessionEventOccurred?.Invoke(this, SessionEventKind.LockedOrDisconnected);
+                break;
+
+            case SessionSwitchReason.SessionUnlock:
+            case SessionSwitchReason.ConsoleConnect:
+            case SessionSwitchReason.RemoteConnect:
+                SessionEventOccurred?.Invoke(this, SessionEventKind.UnlockedOrConnected);
+                break;
+        }
+    }
+
+    private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    {
+        switch (e.Mode)
+        {
+            case PowerModes.Suspend:
+                SessionEventOccurred?.Invoke(this, SessionEventKind.SystemSuspend);
+                break;
+
+            case PowerModes.Resume:
+                SessionEventOccurred?.Invoke(this, SessionEventKind.SystemResume);
+                break;
         }
     }
 }

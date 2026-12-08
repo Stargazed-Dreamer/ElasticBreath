@@ -12,7 +12,6 @@ namespace ElasticBreath.App.Interop;
 /// <item>显示器 DPI 查询：MonitorFromPoint / GetDpiForMonitor（只读显示器 DPI，用于物理像素与 WPF DIP 换算）</item>
 /// <item>窗口样式与定位：GetWindowLongPtr / SetWindowLongPtr / SetWindowPos / ForceTopmost / SetClickThroughNoActivate / SetLayered / SetWindowBoundsPixels</item>
 /// <item>Layered Window 渲染：CreateDIBSection / UpdateLayeredWindow / GDI 对象销毁</item>
-/// <item>任务栏闪烁：FlashWindowEx（全屏回退提示）</item>
 /// </list>
 /// </summary>
 internal static class Win32Native
@@ -147,7 +146,7 @@ internal static class Win32Native
     /// <param name="y">窗口左上角的新Y坐标。</param>
     /// <param name="cx">窗口的新宽度（以像素为单位）。</param>
     /// <param name="cy">窗口的新高度（以像素为单位）。</param>
-    /// <param name="uFlags>窗口尺寸和定位的标志。例如，SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER等。</param>
+    /// <param name="uFlags">窗口尺寸和定位的标志。例如，SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER等。</param>
     /// <returns>如果函数调用成功，则返回 true；否则返回 false。</returns>
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(
@@ -160,26 +159,23 @@ internal static class Win32Native
         uint uFlags);
 
     /// <summary>
-    /// 获取系统最后一次输入事件的时间戳。
+    /// 尝试获取系统最后一次输入事件的时间戳（毫秒）。
     /// </summary>
-    /// <returns>返回最后一次输入事件的时间戳（以毫秒为单位）。如果调用失败则返回0。</returns>
-    public static uint GetLastInputTick()
+    public static bool TryGetLastInputTick(out uint lastTick)
     {
-        // 初始化结构体并设置其大小字段
         var info = new LastInputInfo
         {
             cbSize = (uint)Marshal.SizeOf<LastInputInfo>()
         };
 
-        // 调用系统API获取最后输入信息
         if (!GetLastInputInfo(ref info))
         {
-            // 如果调用失败，返回0
-            return 0;
+            lastTick = 0;
+            return false;
         }
 
-        // 返回结构体中存储的最后输入时间戳
-        return info.dwTime;
+        lastTick = info.dwTime;
+        return true;
     }
 
     /// <summary>
@@ -188,17 +184,28 @@ internal static class Win32Native
     public static bool TryGetCursorPosition(out Point point) => GetCursorPos(out point);
 
     /// <summary>
-    /// 计算自上次用户输入（键盘、鼠标）以来的系统空闲时间。
+    /// 使用有符号 32 位补码差值计算空闲时长，兼顾 49.7 天回绕与毫秒级负向抖动钳位（防止下溢成 49.7 天）。
     /// </summary>
-    /// <returns>表示空闲时间的 TimeSpan 对象。</returns>
-    public static TimeSpan GetIdleDuration()
+    internal static TimeSpan ComputeIdleDurationFromTicks(uint nowTick, uint lastTick)
     {
-        var lastTick = GetLastInputTick();
-        // 获取当前系统运行时间（毫秒），使用 unchecked 防止在溢出时抛出异常
+        var diffMs = unchecked((int)(nowTick - lastTick));
+        return diffMs <= 0 ? TimeSpan.Zero : TimeSpan.FromMilliseconds(diffMs);
+    }
+
+    /// <summary>
+    /// 尝试计算自上次用户输入（键盘、鼠标）以来的系统空闲时间；在 UAC 安全桌面等导致 API 失败时返回 false。
+    /// </summary>
+    public static bool TryGetIdleDuration(out TimeSpan idleDuration)
+    {
+        if (!TryGetLastInputTick(out var lastTick))
+        {
+            idleDuration = TimeSpan.Zero;
+            return false;
+        }
+
         var nowTick = unchecked((uint)Environment.TickCount);
-        // 计算时间差，同样使用 unchecked 处理可能的环绕（wrap-around）情况
-        var elapsed = unchecked(nowTick - lastTick);
-        return TimeSpan.FromMilliseconds(elapsed);
+        idleDuration = ComputeIdleDurationFromTicks(nowTick, lastTick);
+        return true;
     }
 
     /// <summary>
@@ -472,62 +479,6 @@ internal static class Win32Native
         if (hObject != IntPtr.Zero)
             DeleteObject(hObject);
     }
-
-    #endregion
-
-    #region FlashWindowEx - 任务栏闪烁（全屏回退方案）
-
-    /// <summary>
-    /// FLASHWINFO 结构体，传递给 FlashWindowEx 控制任务栏按钮的闪烁行为。
-    /// </summary>
-    [StructLayout(LayoutKind.Sequential)]
-    public struct FlashInfo
-    {
-        public uint cbSize;
-        public IntPtr hwnd;
-        public uint dwFlags;
-        public uint uCount;
-        public uint dwTimeout;
-    }
-
-    // 闪烁标题栏
-    private const uint FlashwCaption = 0x0001;
-    // 闪烁任务栏按钮
-    private const uint FlashwTray = 0x0002;
-    // 持续闪烁，直到调用 FLASHW_STOP 或窗口进入前台
-    private const uint FlashwTimerNoFg = 0x000C;
-    // 停止闪烁
-    private const uint FlashwStop = 0x0000;
-    // 闪烁标题栏 + 任务栏
-    private const uint FlashwAll = FlashwCaption | FlashwTray;
-
-    /// <summary>
-    /// 调用 FlashWindowEx 使指定窗口的任务栏按钮闪烁。
-    /// 用于全屏应用遮挡光晕时的回退提示（design.md §7）。
-    /// </summary>
-    /// <param name="hwnd">目标窗口句柄</param>
-    /// <param name="start">true=开始闪烁直到窗口进入前台；false=停止闪烁</param>
-    public static void FlashTaskbar(IntPtr hwnd, bool start)
-    {
-        if (hwnd == IntPtr.Zero)
-        {
-            return;
-        }
-
-        var info = new FlashInfo
-        {
-            cbSize = (uint)Marshal.SizeOf<FlashInfo>(),
-            hwnd = hwnd,
-            dwFlags = start ? (FlashwAll | FlashwTimerNoFg) : FlashwStop,
-            uCount = uint.MaxValue,
-            dwTimeout = 0
-        };
-        FlashWindowEx(ref info);
-    }
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool FlashWindowEx(ref FlashInfo pwfi);
 
     #endregion
 }
