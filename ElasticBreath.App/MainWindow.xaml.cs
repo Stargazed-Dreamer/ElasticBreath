@@ -258,7 +258,7 @@ public partial class MainWindow : Window
     /// <summary>
     /// 从系统托盘恢复窗口并激活它。
     /// </summary>
-    private void RestoreFromTray()
+    public void RestoreFromTray()
     {
         // 显示窗口
         Show();

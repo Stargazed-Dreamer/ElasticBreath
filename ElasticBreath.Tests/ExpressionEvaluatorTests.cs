@@ -108,4 +108,42 @@ public class ExpressionEvaluatorTests
         Assert.False(ExpressionEvaluator.TryEvaluate("1/0", out _, out var error));
         Assert.Equal("divide_zero", error);
     }
+
+    [Fact]
+    public void TryEvaluate_DeepNestingAndUnaryFlood_ReturnsTooDeepWithoutStackOverflow()
+    {
+        var deepParens = new string('(', 100) + "1" + new string(')', 100);
+        Assert.False(ExpressionEvaluator.TryEvaluate(deepParens, out _, out var err1));
+        Assert.Equal("too_deep", err1);
+
+        var deepUnary = new string('-', 100) + "1";
+        Assert.False(ExpressionEvaluator.TryEvaluate(deepUnary, out _, out var err2));
+        Assert.Equal("too_deep", err2);
+    }
+
+    [Fact]
+    public void TryEvaluate_TooLongExpression_ReturnsTooLong()
+    {
+        var tooLong = new string('1', ExpressionEvaluator.MaxLength + 10);
+        Assert.False(ExpressionEvaluator.TryEvaluate(tooLong, out _, out var error));
+        Assert.Equal("too_long", error);
+    }
+
+    [Fact]
+    public void TryEvaluate_NegativeZero_IsNormalizedToPositiveZero()
+    {
+        Assert.True(ExpressionEvaluator.TryEvaluate("-0", out var val, out _));
+        Assert.Equal("0", val.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Theory]
+    [InlineData(".", "syntax")]
+    [InlineData("1.2.3", "syntax")]
+    [InlineData("1e3", "invalid_char")]
+    [InlineData("５+１", "invalid_char")]
+    public void TryEvaluate_InvalidNumericFormats_RejectedCleanly(string expr, string expectedError)
+    {
+        Assert.False(ExpressionEvaluator.TryEvaluate(expr, out _, out var error));
+        Assert.Equal(expectedError, error);
+    }
 }

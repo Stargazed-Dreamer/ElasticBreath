@@ -1,49 +1,119 @@
-﻿using ElasticBreath.App.Services;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Threading;
+using ElasticBreath.App.Services;
 
 namespace ElasticBreath.App;
 
 /// <summary>
-/// App类，负责WPF应用程序的异常处理，记录未捕获的异常以防止应用程序崩溃。
+/// 应用入口：提供三层全局异常守卫（带 UI 短窗熔断保护）以及单实例启动与唤起既有主窗口能力。
 /// </summary>
-public partial class App : System.Windows.Application
+public partial class App : System.Windows.Application, IDisposable
 {
-/// <summary>
-    /// 初始化 App 类的新实例，并设置全局异常处理程序。
-    /// </summary>
+    private const int CircuitBreakerWindowSeconds = 10;
+    private const int CircuitBreakerMaxExceptions = 3;
+
+    private readonly Queue<DateTime> _recentUiExceptionUtc = new();
+    private SingleInstanceGuard? _singleInstanceGuard;
+
     public App()
     {
-        // 订阅DispatcherUnhandledException事件，捕获UI线程的未处理异常
-        DispatcherUnhandledException += (_, e) =>
-        {
-            // 记录异常信息到CrashLogger
-            CrashLogger.Write("DispatcherUnhandledException", e.Exception);
-            // 标记异常为已处理，避免应用程序终止
-            e.Handled = true;
-        };
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
 
-        // 订阅AppDomain.CurrentDomain.UnhandledException事件，捕获应用程序域的未处理异常
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
-            // 检查异常对象是否为Exception类型
             if (e.ExceptionObject is Exception ex)
             {
-                // 如果是，记录异常
                 CrashLogger.Write("AppDomainUnhandledException", ex);
             }
             else
             {
-                // 否则，记录一个未知异常对象
-                CrashLogger.Write("AppDomainUnhandledException", new Exception("Unknown exception object"));
+                CrashLogger.WriteMessage(
+                    "AppDomainUnhandledException",
+                    $"Unknown exception object: {e.ExceptionObject?.GetType().FullName ?? "null"}",
+                    e.ExceptionObject?.ToString());
             }
         };
 
-        // 订阅TaskScheduler.UnobservedTaskException事件，捕获任务调度器的未观察异常
         TaskScheduler.UnobservedTaskException += (_, e) =>
         {
-            // 记录异常信息
             CrashLogger.Write("TaskSchedulerUnobservedTaskException", e.Exception);
-            // 设置异常为已观察，防止未处理异常影响程序
             e.SetObserved();
         };
     }
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        _singleInstanceGuard = new SingleInstanceGuard();
+        if (!_singleInstanceGuard.IsPrimaryInstance)
+        {
+            _singleInstanceGuard.SignalExistingInstance();
+            _singleInstanceGuard.Dispose();
+            _singleInstanceGuard = null;
+            Shutdown();
+            return;
+        }
+
+        var mainWindow = new MainWindow();
+        MainWindow = mainWindow;
+        _singleInstanceGuard.StartListening(() =>
+        {
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                if (MainWindow is MainWindow mw)
+                {
+                    mw.RestoreFromTray();
+                }
+            });
+        });
+
+        mainWindow.Show();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        Dispose();
+        base.OnExit(e);
+    }
+
+    public void Dispose()
+    {
+        _singleInstanceGuard?.Dispose();
+        _singleInstanceGuard = null;
+        GC.SuppressFinalize(this);
+    }
+
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        CrashLogger.Write("DispatcherUnhandledException", e.Exception);
+
+        if (IsFatalException(e.Exception) || ShouldTripCircuitBreaker(DateTime.UtcNow))
+        {
+            CrashLogger.WriteMessage(
+                "DispatcherCircuitBreaker",
+                "Repeated or fatal UI exception detected; terminating process to avoid crash-log loop.",
+                e.Exception.ToString());
+            e.Handled = false;
+            return;
+        }
+
+        e.Handled = true;
+    }
+
+    private bool ShouldTripCircuitBreaker(DateTime nowUtc)
+    {
+        var cutoff = nowUtc.AddSeconds(-CircuitBreakerWindowSeconds);
+        while (_recentUiExceptionUtc.Count > 0 && _recentUiExceptionUtc.Peek() < cutoff)
+        {
+            _recentUiExceptionUtc.Dequeue();
+        }
+
+        _recentUiExceptionUtc.Enqueue(nowUtc);
+        return _recentUiExceptionUtc.Count >= CircuitBreakerMaxExceptions;
+    }
+
+    private static bool IsFatalException(Exception ex)
+        => ex is OutOfMemoryException or BadImageFormatException or SEHException;
 }

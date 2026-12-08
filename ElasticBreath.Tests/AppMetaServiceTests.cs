@@ -141,4 +141,18 @@ public class AppMetaServiceTests
         var expected = Path.Combine(Path.GetTempPath(), "ElasticBreath", "crash");
         Assert.Equal(expected, AppMetaService.CrashLogDirectory);
     }
+
+    [Theory]
+    [InlineData("https://github.com/Stargazed-Dreamer/ElasticBreath", true)]
+    [InlineData("http://example.com/repo", true)]
+    [InlineData("file:///C:/Windows/notepad.exe", false)]
+    [InlineData("javascript:alert(1)", false)]
+    [InlineData("not a valid uri", false)]
+    [InlineData("", false)]
+    public void AboutWindow_TryCreateSafeHttpUri_AllowsOnlyHttpAndHttps(string input, bool expected)
+    {
+        var ok = ElasticBreath.App.UI.AboutWindow.TryCreateSafeHttpUri(input, out var uri);
+        Assert.Equal(expected, ok);
+        Assert.Equal(expected, uri is not null);
+    }
 }

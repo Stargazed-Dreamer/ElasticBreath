@@ -157,8 +157,7 @@ public sealed class AppMetaService
     /// 崩溃日志目录，与 <see cref="CrashLogger"/> 写入路径保持一致。
     /// 暴露为静态属性供关于界面“打开崩溃日志文件夹”按钮复用，避免路径字符串散落多处。
     /// </summary>
-    public static string CrashLogDirectory
-        => Path.Combine(Path.GetTempPath(), "ElasticBreath", "crash");
+    public static string CrashLogDirectory => CrashLogger.CrashDirectory;
 
     private sealed class MetaDto
     {

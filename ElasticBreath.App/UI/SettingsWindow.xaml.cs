@@ -232,20 +232,20 @@ public partial class SettingsWindow : Window
         _settings.OverlayOpacity = ReadDouble(OverlayOpacityBox);
         _settings.ReTopmostIntervalSeconds = ReadInt(ReTopmostIntervalBox);
 
-        _settings.RawExpressions["minWorkSeconds"] = MinWorkBox.Text.Trim();
-        _settings.RawExpressions["maxWorkSeconds"] = MaxWorkBox.Text.Trim();
-        _settings.RawExpressions["defaultRestSeconds"] = DefaultRestBox.Text.Trim();
-        _settings.RawExpressions["restOvertimeSeconds"] = OvertimeRestBox.Text.Trim();
-        _settings.RawExpressions["minEffectiveRestSeconds"] = MinEffectiveRestBox.Text.Trim();
-        _settings.RawExpressions["awayThresholdSeconds"] = AwayThresholdBox.Text.Trim();
-        _settings.RawExpressions["autoRestAfterIdleSeconds"] = AutoRestIdleBox.Text.Trim();
-        _settings.RawExpressions["idleToWorkDetectSeconds"] = IdleToWorkDetectBox.Text.Trim();
-        _settings.RawExpressions["restToWorkDetectSeconds"] = RestToWorkDetectBox.Text.Trim();
-        _settings.RawExpressions["smartDetectGapSeconds"] = SmartDetectGapBox.Text.Trim();
-        _settings.RawExpressions["cornerHoverSeconds"] = CornerHoverSecondsBox.Text.Trim();
-        _settings.RawExpressions["glowMaxThicknessPixels"] = GlowMaxPxBox.Text.Trim();
-        _settings.RawExpressions["overlayOpacity"] = OverlayOpacityBox.Text.Trim();
-        _settings.RawExpressions["reTopmostIntervalSeconds"] = ReTopmostIntervalBox.Text.Trim();
+        SaveRawExpression("minWorkSeconds", MinWorkBox.Text);
+        SaveRawExpression("maxWorkSeconds", MaxWorkBox.Text);
+        SaveRawExpression("defaultRestSeconds", DefaultRestBox.Text);
+        SaveRawExpression("restOvertimeSeconds", OvertimeRestBox.Text);
+        SaveRawExpression("minEffectiveRestSeconds", MinEffectiveRestBox.Text);
+        SaveRawExpression("awayThresholdSeconds", AwayThresholdBox.Text);
+        SaveRawExpression("autoRestAfterIdleSeconds", AutoRestIdleBox.Text);
+        SaveRawExpression("idleToWorkDetectSeconds", IdleToWorkDetectBox.Text);
+        SaveRawExpression("restToWorkDetectSeconds", RestToWorkDetectBox.Text);
+        SaveRawExpression("smartDetectGapSeconds", SmartDetectGapBox.Text);
+        SaveRawExpression("cornerHoverSeconds", CornerHoverSecondsBox.Text);
+        SaveRawExpression("glowMaxThicknessPixels", GlowMaxPxBox.Text);
+        SaveRawExpression("overlayOpacity", OverlayOpacityBox.Text);
+        SaveRawExpression("reTopmostIntervalSeconds", ReTopmostIntervalBox.Text);
         _settings.Language = LanguageBox.SelectedItem?.ToString() ?? "zh-CN";
         _settings.PreferredDisplay = (PreferredDisplayBox.SelectedValue?.ToString() ?? "auto").Trim();
         _settings.CloseBehaviorOnMainWindowClose = CloseBehaviorBox.SelectedValue is CloseBehavior b ? b : CloseBehavior.MinimizeToTray;
@@ -341,8 +341,7 @@ public partial class SettingsWindow : Window
             return false;
         }
 
-        var intValue = (int)Math.Round(value);
-        if (intValue < min || intValue > max)
+        if (value < min || value > max)
         {
             SetError(box, _localization.Tf("settings.err.range", min, max));
             return false;
@@ -368,13 +367,27 @@ public partial class SettingsWindow : Window
         return true;
     }
 
-    private int ReadInt(Controls.TextBox box)
+    private void SaveRawExpression(string key, string rawText)
+    {
+        var trimmed = rawText.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed)
+            || double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+        {
+            _settings.RawExpressions.Remove(key);
+        }
+        else
+        {
+            _settings.RawExpressions[key] = trimmed;
+        }
+    }
+
+    private static int ReadInt(Controls.TextBox box)
     {
         _ = ExpressionEvaluator.TryEvaluate(box.Text, out var value, out _);
         return (int)Math.Round(value);
     }
 
-    private double ReadDouble(Controls.TextBox box)
+    private static double ReadDouble(Controls.TextBox box)
     {
         _ = ExpressionEvaluator.TryEvaluate(box.Text, out var value, out _);
         return value;

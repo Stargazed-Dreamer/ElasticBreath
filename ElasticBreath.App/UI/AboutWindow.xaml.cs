@@ -48,15 +48,15 @@ public partial class AboutWindow : Window
             AuthorValue.Text = _meta.Authors;
         }
 
-        // 仓库行（超链接 + 复制按钮）
+        // 仓库行（仅接受合法 http/https 绝对 URI，非法链接自动折叠防异常与非 HTTP Shell 执行）
         RepoLabel.Text = _localization.T("about.repository");
-        if (string.IsNullOrEmpty(_meta.Repository))
+        if (!TryCreateSafeHttpUri(_meta.Repository, out var repoUri))
         {
             RepoRow.Visibility = Visibility.Collapsed;
         }
         else
         {
-            RepoLink.NavigateUri = new Uri(_meta.Repository);
+            RepoLink.NavigateUri = repoUri;
             RepoLink.Inlines.Add(_meta.Repository);
             CopyRepoButton.Content = _localization.T("about.copy_repo");
         }
@@ -120,19 +120,41 @@ public partial class AboutWindow : Window
         }
     }
 
-    /// <summary>
-    /// 仓库超链接被点击时，委托给系统默认浏览器打开。程序自身不发起 HTTP 请求，
-    /// 仅以 <see cref="ProcessStartInfo.UseShellExecute"/> = true 交给系统 shell 处理。
-    /// </summary>
+    internal static bool TryCreateSafeHttpUri(string? raw, out Uri? uri)
+    {
+        uri = null;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        if (!Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var parsed))
+        {
+            return false;
+        }
+
+        if (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps)
+        {
+            return false;
+        }
+
+        uri = parsed;
+        return true;
+    }
+
     private void RepoLink_RequestNavigate(object sender, RequestNavigateEventArgs e)
     {
-        try
+        if (e.Uri is not null
+            && (e.Uri.Scheme == Uri.UriSchemeHttp || e.Uri.Scheme == Uri.UriSchemeHttps))
         {
-            Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
-        }
-        catch
-        {
-            // 启动浏览器失败时静默；用户可改用“复制仓库地址”按钮手动粘贴到浏览器。
+            try
+            {
+                Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
+            }
+            catch
+            {
+                // 启动浏览器失败时静默；用户可改用“复制地址”按钮手动打开。
+            }
         }
         e.Handled = true;
     }

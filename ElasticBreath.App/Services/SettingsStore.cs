@@ -1,179 +1,382 @@
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ElasticBreath.App.Domain;
-using System.IO;
 
 namespace ElasticBreath.App.Services;
 
 /// <summary>
-/// 管理应用程序设置的持久化存储，支持将数值字段的算术表达式保存在配置文件中。
-/// 该类负责从 JSON 文件加载设置，并将设置保存回文件，同时处理算术表达式的转换。
+/// 配置持久化存储服务：支持 JSON 中以算术表达式（如 "35*60"）保存数值字段、
+/// 单字段容错降级、损坏文件备份、旧版配置平滑迁移以及临时文件原子替换落盘。
 /// </summary>
 public sealed class SettingsStore
 {
+    private const int MaxCorruptBackups = 5;
+
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
+    private static readonly JsonDocumentOptions ParseOptions = new()
+    {
+        AllowTrailingCommas = true,
+        CommentHandling = JsonCommentHandling.Skip
+    };
+
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
         WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        IgnoreReadOnlyProperties = true,
+        AllowTrailingCommas = true,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    /* 数值字段名到 RawExpressions 键名的映射，用于保存时将原始表达式写回 JSON */
-    private static readonly Dictionary<string, string> NumericFieldToRawKey = new()
+    /// <summary>数值字段名及是否为整型（true = int，false = double）。</summary>
+    private static readonly Dictionary<string, bool> NumericFieldIsInt = new(StringComparer.Ordinal)
     {
-        { "minWorkSeconds", "minWorkSeconds" },
-        { "maxWorkSeconds", "maxWorkSeconds" },
-        { "defaultRestSeconds", "defaultRestSeconds" },
-        { "restOvertimeSeconds", "restOvertimeSeconds" },
-        { "minEffectiveRestSeconds", "minEffectiveRestSeconds" },
-        { "awayThresholdSeconds", "awayThresholdSeconds" },
-        { "autoRestAfterIdleSeconds", "autoRestAfterIdleSeconds" },
-        { "idleToWorkDetectSeconds", "idleToWorkDetectSeconds" },
-        { "restToWorkDetectSeconds", "restToWorkDetectSeconds" },
-        { "smartDetectGapSeconds", "smartDetectGapSeconds" },
-        { "cornerHoverSeconds", "cornerHoverSeconds" },
-        { "glowMaxThicknessPixels", "glowMaxThicknessPixels" },
-        { "overlayOpacity", "overlayOpacity" },
-        { "reTopmostIntervalSeconds", "reTopmostIntervalSeconds" }
+        { "minWorkSeconds", true },
+        { "maxWorkSeconds", true },
+        { "defaultRestSeconds", true },
+        { "restOvertimeSeconds", true },
+        { "minEffectiveRestSeconds", true },
+        { "awayThresholdSeconds", true },
+        { "autoRestAfterIdleSeconds", true },
+        { "idleToWorkDetectSeconds", true },
+        { "restToWorkDetectSeconds", true },
+        { "smartDetectGapSeconds", true },
+        { "cornerHoverSeconds", false },
+        { "glowMaxThicknessPixels", true },
+        { "overlayOpacity", false },
+        { "reTopmostIntervalSeconds", true }
     };
 
-    // 配置文件 settings.json 的完整路径
     private readonly string _settingsPath;
 
-    /// <summary>
-    /// 初始化 SettingsStore 实例。
-    /// 在应用程序的基础目录下创建 config 文件夹，并设置配置文件路径。
-    /// </summary>
+    /// <summary>使用默认配置路径（应用目录下 config/settings.json）。</summary>
     public SettingsStore()
+        : this(Path.Combine(AppContext.BaseDirectory, "config", "settings.json"))
     {
-        // 获取应用程序可执行文件的基础目录
-        var baseDir = AppContext.BaseDirectory;
-        // 构造配置文件夹的完整路径
-        var configDir = Path.Combine(baseDir, "config");
-        // 确保配置文件夹存在，如果不存在则创建
-        Directory.CreateDirectory(configDir);
-        // 设置配置文件的完整路径
-        _settingsPath = Path.Combine(configDir, "settings.json");
+    }
+
+    /// <summary>指定配置文件路径（便于测试隔离或自定义部署）。</summary>
+    public SettingsStore(string settingsPath)
+    {
+        _settingsPath = settingsPath;
     }
 
     /// <summary>
-    /// 从配置文件加载设置。
-    /// 如果文件不存在，则创建并保存默认设置后返回默认值。
-    /// 加载过程中会处理 JSON 中的算术表达式，将其计算为数值以供反序列化，同时保留原始表达式文本。
+    /// 加载配置文件。文件缺失时写入默认配置；单字段非法时仅回退该字段默认值；
+    /// 若顶层 JSON 语法彻底损坏则先备份原文件再回退默认配置。
     /// </summary>
-    /// <returns>反序列化后的 ElasticBreathSettings 对象，或在出现任何异常时返回默认的、经过校验的设置。</returns>
     public ElasticBreathSettings Load()
     {
+        if (!File.Exists(_settingsPath))
+        {
+            var defaults = new ElasticBreathSettings().Sanitize();
+            try
+            {
+                Save(defaults);
+            }
+            catch
+            {
+                // 首次写入失败不应阻断应用启动
+            }
+            return defaults;
+        }
+
+        string json;
         try
         {
-            // 检查配置文件是否存在
-// 检查设置文件路径是否存在
-            if (!File.Exists(_settingsPath))
-            {
-                // 文件不存在，创建默认设置并保存
-                var defaults = new ElasticBreathSettings().Sanitize(); // 创建默认设置并进行清理
-                Save(defaults); // 保存设置到文件
-                return defaults; // 返回创建的默认设置
-            }
+            json = File.ReadAllText(_settingsPath, Utf8NoBom);
+        }
+        catch
+        {
+            return new ElasticBreathSettings().Sanitize();
+        }
 
-            // 读取 JSON 文件内容
-            var json = File.ReadAllText(_settingsPath);
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            BackupCorruptFile();
+            return new ElasticBreathSettings().Sanitize();
+        }
 
-            /* 从 JSON 中提取字符串类型的原始表达式，保存到 RawExpressions，
-               并将字符串替换为计算后的数值以便反序列化成功 */
-            // 用于存储从 JSON 中解析出的原始表达式文本（键为字段名，值为表达式字符串）
-            var rawExprs = new Dictionary<string, string>();
-            // 将 JSON 字符串解析为可操作的 JsonNode 对象
-            var node = JsonNode.Parse(json);
-            // 确保解析结果是一个 JSON 对象
-            if (node is JsonObject obj)
-            {
-                // 遍历所有预定义的数值字段映射
-                foreach (var mapping in NumericFieldToRawKey)
-                {
-                    // 尝试从 JSON 对象中获取对应字段名的值节点
-                    if (obj.TryGetPropertyValue(mapping.Key, out var valueNode) && valueNode is JsonValue jv)
-                    {
-                        /* 如果值是字符串类型，说明是用户写的算术表达式（如 "35*60"） */
-                        // 尝试将 JsonValue 转换为字符串
-                        if (jv.TryGetValue(out string? strVal) && !string.IsNullOrWhiteSpace(strVal))
-                        {
-                            // 尝试将字符串解析为 double，如果失败，说明它是一个算术表达式
-                            if (!double.TryParse(strVal, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _))
-                            {
-                                // 将原始表达式文本存入字典，键为对应的 RawExpressions 字段名
-                                rawExprs[mapping.Value] = strVal;
-                                /* 将表达式计算为数值后替换回 JSON，确保反序列化不会因类型不匹配而失败 */
-                                // 尝试计算表达式的值
-                                if (ExpressionEvaluator.TryEvaluate(strVal, out var evalResult, out _))
-                                {
-                                    // 用计算结果替换 JSON 中的字符串值
-                                    obj[mapping.Key] = evalResult;
-                                }
-                            }
-                        }
-                    }
-                }
-                // 将修改后的 JsonObject 重新序列化为 JSON 字符串，以便后续反序列化
-                json = obj.ToJsonString();
-            }
+        JsonNode? rootNode;
+        try
+        {
+            rootNode = JsonNode.Parse(json, documentOptions: ParseOptions);
+        }
+        catch
+        {
+            BackupCorruptFile();
+            return new ElasticBreathSettings().Sanitize();
+        }
 
-            // 使用配置的选项反序列化 JSON 字符串为设置对象，若失败则创建新实例
-            var settings = JsonSerializer.Deserialize<ElasticBreathSettings>(json, SerializerOptions) ?? new ElasticBreathSettings();
-            // 将解析到的原始表达式字典赋值给设置对象
+        if (rootNode is not JsonObject obj)
+        {
+            BackupCorruptFile();
+            return new ElasticBreathSettings().Sanitize();
+        }
+
+        var rawExprs = new Dictionary<string, string>(StringComparer.Ordinal);
+        MigrateLegacyFields(obj);
+        NormalizeNumericFields(obj, rawExprs);
+
+        try
+        {
+            var normalizedJson = obj.ToJsonString();
+            var settings = JsonSerializer.Deserialize<ElasticBreathSettings>(normalizedJson, SerializerOptions)
+                ?? new ElasticBreathSettings();
             settings.RawExpressions = rawExprs;
-            // 对设置进行校验和清理后返回
             return settings.Sanitize();
         }
         catch
         {
-            // 发生任何异常时，返回默认的、经过校验的设置，确保程序能继续运行
-// 创建一个新的 ElasticBreathSettings 实例并执行清理校验
+            BackupCorruptFile();
             return new ElasticBreathSettings().Sanitize();
         }
     }
 
     /// <summary>
-    /// 将设置保存到配置文件。
-    /// 在序列化前会先对设置进行校验和清理。保存时，会将设置对象中保留的原始表达式文本替换回 JSON 中的对应数值字段。
+    /// 校验并原子保存配置。仅当算术表达式求值与 <see cref="ElasticBreathSettings.Sanitize"/> 后的实际值一致时才写回原算式。
     /// </summary>
-    /// <param name="settings">要保存的 ElasticBreathSettings 对象。</param>
     public void Save(ElasticBreathSettings settings)
     {
-        // 对设置进行校验和清理，确保数据有效性
         var normalized = settings.Sanitize();
-        // 将清理后的设置对象序列化为 JSON 字符串
         var json = JsonSerializer.Serialize(normalized, SerializerOptions);
 
-        /* 将原始表达式文本替换回 JSON 中的数值字段，方便用户阅读 */
-        // 检查设置对象中是否保留了原始的算术表达式
-        if (settings.RawExpressions.Count > 0)
+        if (normalized.RawExpressions.Count > 0)
         {
-            // 将 JSON 字符串解析为可操作的 JsonNode 对象
             var node = JsonNode.Parse(json);
-            // 确保解析结果是一个 JSON 对象
             if (node is JsonObject obj)
             {
-                // 遍历所有预定义的数值字段映射
-                foreach (var mapping in NumericFieldToRawKey)
+                foreach (var (fieldName, _) in NumericFieldIsInt)
                 {
-                    // 尝试从原始表达式字典中获取对应字段的原始表达式文本，并检查 JSON 对象中是否存在该字段
-                    if (settings.RawExpressions.TryGetValue(mapping.Value, out var rawExpr) && obj.ContainsKey(mapping.Key))
+                    if (!normalized.RawExpressions.TryGetValue(fieldName, out var rawExpr))
                     {
-                        /* 只有当原始表达式不是纯数字时才替换（纯数字无需替换） */
-                        // 尝试将原始表达式解析为 double，如果成功，说明它是纯数字，无需替换回字符串
-                        if (!double.TryParse(rawExpr, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _))
-                        {
-                            // 将 JSON 对象中对应的数值字段值替换为原始的算术表达式字符串
-                            obj[mapping.Key] = rawExpr;
-                        }
+                        continue;
+                    }
+
+                    var trimmed = rawExpr?.Trim();
+                    if (string.IsNullOrWhiteSpace(trimmed) || IsPlainNumber(trimmed))
+                    {
+                        normalized.RawExpressions.Remove(fieldName);
+                        continue;
+                    }
+
+                    if (!obj.TryGetPropertyValue(fieldName, out var numNode)
+                        || numNode is not JsonValue numVal
+                        || !numVal.TryGetValue(out double actualValue))
+                    {
+                        normalized.RawExpressions.Remove(fieldName);
+                        continue;
+                    }
+
+                    // 防止 Sanitize 修正字段后仍把冲突的旧表达式写回磁盘
+                    if (ExpressionEvaluator.TryEvaluate(trimmed, out var evaluated, out _)
+                        && Math.Abs(evaluated - actualValue) <= 1e-9)
+                    {
+                        obj[fieldName] = trimmed;
+                        normalized.RawExpressions[fieldName] = trimmed;
+                    }
+                    else
+                    {
+                        normalized.RawExpressions.Remove(fieldName);
                     }
                 }
-                // 将修改后的 JsonObject 重新序列化为格式化的 JSON 字符串
+
                 json = obj.ToJsonString(SerializerOptions);
             }
         }
 
-        // 将最终的 JSON 字符串写入配置文件
-        File.WriteAllText(_settingsPath, json);
+        var dir = Path.GetDirectoryName(_settingsPath);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        var tmpPath = Path.Combine(
+            string.IsNullOrEmpty(dir) ? AppContext.BaseDirectory : dir,
+            $"{Path.GetFileName(_settingsPath)}.{Guid.NewGuid():N}.tmp");
+
+        try
+        {
+            File.WriteAllText(tmpPath, json, Utf8NoBom);
+            File.Move(tmpPath, _settingsPath, overwrite: true);
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(tmpPath))
+                {
+                    File.Delete(tmpPath);
+                }
+            }
+            catch
+            {
+                // 忽略临时文件清理失败
+            }
+        }
+    }
+
+    /// <summary>
+    /// 向下兼容旧版单开关 enableTopProgressBar：仅在新版工作/休息开关均未配置时自动迁移。
+    /// </summary>
+    private static void MigrateLegacyFields(JsonObject obj)
+    {
+        if (obj.TryGetPropertyValue("enableTopProgressBar", out var legacyNode)
+            && legacyNode is JsonValue legacyVal
+            && legacyVal.TryGetValue(out bool legacyEnabled)
+            && legacyEnabled
+            && !obj.ContainsKey("enableTopProgressBarInWork")
+            && !obj.ContainsKey("enableTopProgressBarInRest"))
+        {
+            obj["enableTopProgressBarInWork"] = true;
+            obj["enableTopProgressBarInRest"] = true;
+        }
+    }
+
+    private static void NormalizeNumericFields(JsonObject obj, Dictionary<string, string> rawExprs)
+    {
+        foreach (var (fieldName, isInt) in NumericFieldIsInt)
+        {
+            if (!obj.TryGetPropertyValue(fieldName, out var valueNode))
+            {
+                continue;
+            }
+
+            if (valueNode is not JsonValue jv)
+            {
+                obj.Remove(fieldName);
+                continue;
+            }
+
+            // 字符串形态（支持纯数字字符串 "2100" 与算术表达式 "35*60"）
+            if (jv.TryGetValue(out string? strVal))
+            {
+                var trimmed = strVal?.Trim();
+                if (string.IsNullOrWhiteSpace(trimmed)
+                    || !ExpressionEvaluator.TryEvaluate(trimmed, out var evaluated, out _))
+                {
+                    obj.Remove(fieldName);
+                    continue;
+                }
+
+                if (isInt)
+                {
+                    if (!TryConvertExactInt(evaluated, out var intVal))
+                    {
+                        obj.Remove(fieldName);
+                        continue;
+                    }
+
+                    obj[fieldName] = intVal;
+                }
+                else
+                {
+                    obj[fieldName] = evaluated;
+                }
+
+                if (!IsPlainNumber(trimmed))
+                {
+                    rawExprs[fieldName] = trimmed;
+                }
+
+                continue;
+            }
+
+            // 非字符串形态：校验是否为合法数字，避免 bool/溢出数字导致整份反序列化失败
+            if (jv.TryGetValue(out double numericValue))
+            {
+                if (double.IsNaN(numericValue) || double.IsInfinity(numericValue))
+                {
+                    obj.Remove(fieldName);
+                    continue;
+                }
+
+                if (isInt)
+                {
+                    if (!TryConvertExactInt(numericValue, out var intVal))
+                    {
+                        obj.Remove(fieldName);
+                        continue;
+                    }
+
+                    obj[fieldName] = intVal;
+                }
+            }
+            else
+            {
+                obj.Remove(fieldName);
+            }
+        }
+    }
+
+    private static bool TryConvertExactInt(double value, out int result)
+    {
+        if (double.IsNaN(value) || double.IsInfinity(value) || value < int.MinValue || value > int.MaxValue)
+        {
+            result = 0;
+            return false;
+        }
+
+        var rounded = Math.Round(value);
+        if (Math.Abs(value - rounded) > 1e-9 || rounded < int.MinValue || rounded > int.MaxValue)
+        {
+            result = 0;
+            return false;
+        }
+
+        result = (int)rounded;
+        return true;
+    }
+
+    private static bool IsPlainNumber(string text)
+        => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
+
+    private void BackupCorruptFile()
+    {
+        try
+        {
+            if (!File.Exists(_settingsPath))
+            {
+                return;
+            }
+
+            var dir = Path.GetDirectoryName(_settingsPath);
+            var fileName = Path.GetFileName(_settingsPath);
+            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture);
+            var backupPath = Path.Combine(
+                string.IsNullOrEmpty(dir) ? AppContext.BaseDirectory : dir,
+                $"{fileName}.corrupt.{stamp}.bak");
+
+            File.Copy(_settingsPath, backupPath, overwrite: true);
+
+            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+            {
+                var backups = Directory.GetFiles(dir, $"{fileName}.corrupt.*.bak")
+                    .OrderByDescending(p => p, StringComparer.OrdinalIgnoreCase)
+                    .Skip(MaxCorruptBackups);
+
+                foreach (var old in backups)
+                {
+                    try
+                    {
+                        File.Delete(old);
+                    }
+                    catch
+                    {
+                        // 忽略单个旧备份删除失败
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // 备份失败不应阻断配置回退
+        }
     }
 }
