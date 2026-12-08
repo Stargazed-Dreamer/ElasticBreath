@@ -11,7 +11,8 @@
 - 新增单实例守卫 `SingleInstanceGuard`（命名 `Mutex` + `EventWaitHandle`）：二次启动自动唤醒已运行主窗口，避免重复计时与配置文件写冲突。
 - 新增休息期绿色边缘光晕/闪烁开关（`EnableRestEdgeGlow`，默认关闭）；手动开启后检测到归来活动的首秒即刻隐藏休息绿晕，不干扰恢复工作。
 - 新增三级顶部进度条独立配置开关（默认全关）：工作期显示、工作安全期也显示（强依赖工作期开关）与休息期显示；自动迁移旧配置 `enableTopProgressBar`。
-- 新增纯 WPF「柔雾暖纸（Calm Paper）」极简扁平主题（`UI/Themes/FlatTheme.xaml`）：暖纸画布、无边框卡片、胶囊主按钮、扁平滑动开关、等宽数字计时与内联微反馈（替代模态 `MessageBox`）。
+- 新增纯 WPF「柔雾暖纸（Calm Paper）」极简扁平主题（`UI/Themes/FlatTheme.xaml`）：暖纸画布、无边框卡片、胶囊主按钮、扁平滑动开关、加粗易拖拽 `14px` 滚动条、放大可读字号、等宽数字计时与内联微反馈（替代模态 `MessageBox`）。
+- 新增主窗口自适应缩放填满布局（进度环与文字区随窗口自由缩放，竖屏尺寸自动切换上下排布）与关闭/收起托盘时的窗口位置、尺寸及最大化状态记忆（含物理像素异 DPI 适配与外接屏拔除自动回主屏保护）。
 - 新增主窗口空闲态“暂停监测”入口，看视频或演示时可一键阻止自动切入工作。
 - 新增 `IInputMonitor`、`ISessionMonitor` 接口抽象以及 `SnapshotViewMapper`、`OverlayCoordinator`、`TrayIconController` 三个独立协作模块，大幅瘦身 `MainWindow.xaml.cs`。
 - 扩充全套确定性单元测试覆盖：`BreathEngine` 虚拟时钟状态机、`EdgeOverlayPixelRenderer` premultiplied 像素不变量与 Canary 越界保护、`SettingsStore` 表达式往返/迁移/容错、`LocalizationTests` 键对称与占位符门禁、`CrashRecoveryTests`、`SnapshotViewMapperTests` 等。

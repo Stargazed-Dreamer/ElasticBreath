@@ -107,7 +107,7 @@ internal sealed class WindowsInputMonitor : IInputMonitor { /* ... */ }
 - `Domain/*`（`ElasticBreathSettings`、`ElasticBreathState`、`EngineSnapshot`）
 - `ElasticBreath.Rendering/*`（`EdgeOverlayPixelRenderer.cs` 等，目标框架 `net8.0`，已被主项目与离线截图工具共用，是跨平台渲染核心）
 - `Services/BreathEngine.cs`（已彻底去除 `DispatcherTimer`，纯 `net8.0` + `TimeProvider` 驱动，禁止重新引入 WPF 依赖）
-- `Services/SnapshotViewMapper.cs`、`Services/AppMetaService.cs`、`Services/ExpressionEvaluator.cs`、`Services/LocalizationService.cs`、`Services/SettingsStore.cs`、`Services/CrashLogger.cs`、`Services/CrashRecoveryService.cs`、`Services/CornerTriggerService.cs`
+- `Services/SnapshotViewMapper.cs`、`Services/WindowBoundsHelper.cs`、`Services/AppMetaService.cs`、`Services/ExpressionEvaluator.cs`、`Services/LocalizationService.cs`、`Services/SettingsStore.cs`、`Services/CrashLogger.cs`、`Services/CrashRecoveryService.cs`、`Services/CornerTriggerService.cs`
 - 全部 `ElasticBreath.Tests/*`
 
 这些是未来跨平台移植时可直接复用的资产，**任何向其注入平台耦合的改动都应被 PR 拒绝**。如需时间源，使用可注入的 `Func<DateTime>` 或 `TimeProvider`；如需定时器，使用接口注入而非直接 `new DispatcherTimer()`。

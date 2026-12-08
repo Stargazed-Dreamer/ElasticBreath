@@ -75,4 +75,77 @@ public sealed class DisplayTargetService
             && fgRect.Right >= screenRect.Right - tolerance
             && fgRect.Bottom >= screenRect.Bottom - tolerance;
     }
+
+    /// <summary>
+    /// 返回所有在线显示器的物理像素工作区（排除任务栏）与主屏工作区，供主窗口位置恢复做越界校验。
+    /// </summary>
+    public static (DipRect Primary, IReadOnlyList<DipRect> All) GetWorkAreasInPixels()
+    {
+        var screens = Forms.Screen.AllScreens;
+        if (screens.Length == 0)
+        {
+            var fallback = new DipRect(0, 0, 1920, 1040);
+            return (fallback, [fallback]);
+        }
+
+        var list = new List<DipRect>(screens.Length);
+        DipRect? primaryArea = null;
+        foreach (var screen in screens)
+        {
+            var wa = screen.WorkingArea;
+            var rect = new DipRect(wa.Left, wa.Top, wa.Width, wa.Height);
+            list.Add(rect);
+            if (screen.Primary)
+            {
+                primaryArea = rect;
+            }
+        }
+
+        return (primaryArea ?? list[0], list);
+    }
+
+    /// <summary>获取给定物理像素矩形所在显示器的有效 DPI 缩放系数。</summary>
+    public static double GetDpiScaleForBounds(DipRect boundsPx)
+    {
+        var rect = new Rectangle(
+            (int)Math.Round(boundsPx.Left),
+            (int)Math.Round(boundsPx.Top),
+            Math.Max(1, (int)Math.Round(boundsPx.Width)),
+            Math.Max(1, (int)Math.Round(boundsPx.Height)));
+        return Win32Native.GetDpiScaleForScreen(rect);
+    }
+
+    /// <summary>读取指定窗口当前的物理像素矩形。</summary>
+    public static bool TryCaptureWindowBoundsPx(IntPtr hwnd, out DipRect boundsPx)
+    {
+        if (hwnd != IntPtr.Zero && Win32Native.GetWindowRect(hwnd, out var rect))
+        {
+            var width = rect.Right - rect.Left;
+            var height = rect.Bottom - rect.Top;
+            if (width > 0 && height > 0)
+            {
+                boundsPx = new DipRect(rect.Left, rect.Top, width, height);
+                return true;
+            }
+        }
+
+        boundsPx = default;
+        return false;
+    }
+
+    /// <summary>将窗口定位到指定物理像素矩形（适配异 DPI 多屏，避免 DIP 换算偏移）。</summary>
+    public static void ApplyWindowBoundsPx(IntPtr hwnd, DipRect boundsPx)
+    {
+        if (hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        var rect = new Rectangle(
+            (int)Math.Round(boundsPx.Left),
+            (int)Math.Round(boundsPx.Top),
+            Math.Max(1, (int)Math.Round(boundsPx.Width)),
+            Math.Max(1, (int)Math.Round(boundsPx.Height)));
+        Win32Native.SetWindowBoundsPixels(hwnd, rect);
+    }
 }

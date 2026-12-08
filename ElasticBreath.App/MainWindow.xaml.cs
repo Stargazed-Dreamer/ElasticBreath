@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -12,12 +13,15 @@ using WpfButton = System.Windows.Controls.Button;
 namespace ElasticBreath.App;
 
 /// <summary>
-/// 应用程序主窗口：负责状态呈现与用户交互，将覆盖层、托盘与状态映射分别委托给独立协作模块。
+/// 应用程序主窗口：负责状态呈现、自适应缩放布局、窗口位置/尺寸记忆与用户交互，
+/// 将覆盖层、托盘与状态映射分别委托给独立协作模块。
 /// </summary>
 public partial class MainWindow : Window, IDisposable
 {
-    private const double RingCenter = 112d;
-    private const double RingRadius = 97d;
+    private const double RingCenter = 120d;
+    private const double RingRadius = 108d;
+    private const double BaseWindowWidth = 740d;
+    private const double BaseWindowHeight = 520d;
 
     private readonly SettingsStore _settingsStore;
     private readonly ElasticBreathSettings _settings;
@@ -31,10 +35,16 @@ public partial class MainWindow : Window, IDisposable
 
     private bool _exitRequested;
     private bool _disposed;
+    private bool _boundsInitialized;
+    private bool _isPortraitLayout;
     private IntPtr _mainWindowHandle;
     private string? _targetDisplayName;
     private string? _transientStatusMessage;
     private DateTime _transientStatusUntilUtc;
+
+    private RestoredWindowBounds? _pendingRestoredBounds;
+    private DipRect? _lastNormalBoundsPx;
+    private bool _lastWasMaximized;
 
     public MainWindow()
     {
@@ -43,6 +53,8 @@ public partial class MainWindow : Window, IDisposable
 
         _settingsStore = new SettingsStore();
         _settings = _settingsStore.Load();
+        PrepareInitialWindowBounds();
+
         _localization = new LocalizationService();
         _localization.Load(_settings.Language);
 
@@ -69,9 +81,74 @@ public partial class MainWindow : Window, IDisposable
         _trayIcon.OpenRequested += (_, _) => RestoreFromTray();
         _trayIcon.ExitRequested += (_, _) => ExitFromTray();
 
+        SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
+        LocationChanged += OnWindowBoundsChanged;
+        SizeChanged += OnWindowSizeChanged;
+        StateChanged += OnWindowStateChanged;
+        HeroCard.SizeChanged += (_, _) => UpdateHeroOrientation();
         Closing += OnClosing;
         Closed += OnClosed;
+    }
+
+    private void PrepareInitialWindowBounds()
+    {
+        var (primaryArea, allAreas) = DisplayTargetService.GetWorkAreasInPixels();
+
+        var referenceRect = _settings.MainWindowLeft is double l
+            && _settings.MainWindowTop is double t
+            && _settings.MainWindowWidth is double w
+            && _settings.MainWindowHeight is double h
+                ? new DipRect(l, t, w, h)
+                : primaryArea;
+        var dpiScale = DisplayTargetService.GetDpiScaleForBounds(referenceRect);
+        if (dpiScale <= 0)
+        {
+            dpiScale = 1.0;
+        }
+
+        var restored = WindowBoundsHelper.TryResolveRestoredBounds(
+            _settings.MainWindowLeft,
+            _settings.MainWindowTop,
+            _settings.MainWindowWidth,
+            _settings.MainWindowHeight,
+            _settings.MainWindowMaximized,
+            MinWidth * dpiScale,
+            MinHeight * dpiScale,
+            primaryArea,
+            allAreas);
+
+        if (restored is not RestoredWindowBounds bounds)
+        {
+            return;
+        }
+
+        _pendingRestoredBounds = bounds;
+        _lastNormalBoundsPx = new DipRect(bounds.Left, bounds.Top, bounds.Width, bounds.Height);
+        _lastWasMaximized = bounds.Maximized;
+
+        var targetDpiScale = DisplayTargetService.GetDpiScaleForBounds(_lastNormalBoundsPx.Value);
+        if (targetDpiScale <= 0)
+        {
+            targetDpiScale = 1.0;
+        }
+
+        Width = Math.Max(MinWidth, bounds.Width / targetDpiScale);
+        Height = Math.Max(MinHeight, bounds.Height / targetDpiScale);
+        WindowStartupLocation = bounds.HasExplicitPosition
+            ? WindowStartupLocation.Manual
+            : WindowStartupLocation.CenterScreen;
+    }
+
+    private void OnSourceInitialized(object? sender, EventArgs e)
+    {
+        _mainWindowHandle = new WindowInteropHelper(this).Handle;
+        if (_pendingRestoredBounds is { HasExplicitPosition: true } restored)
+        {
+            DisplayTargetService.ApplyWindowBoundsPx(
+                _mainWindowHandle,
+                new DipRect(restored.Left, restored.Top, restored.Width, restored.Height));
+        }
     }
 
     private void OnSessionEventOccurred(object? sender, SessionEventKind kind)
@@ -87,7 +164,21 @@ public partial class MainWindow : Window, IDisposable
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        _mainWindowHandle = new WindowInteropHelper(this).Handle;
+        if (_mainWindowHandle == IntPtr.Zero)
+        {
+            _mainWindowHandle = new WindowInteropHelper(this).Handle;
+        }
+
+        if (_pendingRestoredBounds is { Maximized: true })
+        {
+            WindowState = WindowState.Maximized;
+        }
+
+        _boundsInitialized = true;
+        CaptureNormalWindowBounds();
+        ApplyResponsiveChrome();
+        UpdateHeroOrientation();
+
         _trayIcon.Initialize(
             _localization.T("tray.tip"),
             _localization.T("tray.open"),
@@ -101,6 +192,172 @@ public partial class MainWindow : Window, IDisposable
         RenderSnapshot(_engine.Snapshot);
 
         ShowCrashRecoveryIfNeeded();
+    }
+
+    private void OnWindowBoundsChanged(object? sender, EventArgs e)
+    {
+        if (_boundsInitialized && IsVisible && WindowState == WindowState.Normal)
+        {
+            CaptureNormalWindowBounds();
+        }
+    }
+
+    private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        ApplyResponsiveChrome();
+        UpdateHeroOrientation();
+
+        if (_boundsInitialized && IsVisible && WindowState == WindowState.Normal)
+        {
+            CaptureNormalWindowBounds();
+        }
+    }
+
+    private void OnWindowStateChanged(object? sender, EventArgs e)
+    {
+        if (!_boundsInitialized || !IsVisible)
+        {
+            return;
+        }
+
+        if (WindowState == WindowState.Maximized)
+        {
+            _lastWasMaximized = true;
+            _settings.MainWindowMaximized = true;
+        }
+        else if (WindowState == WindowState.Normal)
+        {
+            _lastWasMaximized = false;
+            _settings.MainWindowMaximized = false;
+            CaptureNormalWindowBounds();
+        }
+    }
+
+    private void CaptureNormalWindowBounds()
+    {
+        if (WindowState != WindowState.Normal || _mainWindowHandle == IntPtr.Zero)
+        {
+            return;
+        }
+
+        if (DisplayTargetService.TryCaptureWindowBoundsPx(_mainWindowHandle, out var boundsPx))
+        {
+            _lastNormalBoundsPx = boundsPx;
+            SyncBoundsToSettings();
+        }
+    }
+
+    private void SyncBoundsToSettings()
+    {
+        if (_lastNormalBoundsPx is DipRect bounds)
+        {
+            _settings.MainWindowLeft = Math.Round(bounds.Left);
+            _settings.MainWindowTop = Math.Round(bounds.Top);
+            _settings.MainWindowWidth = Math.Round(bounds.Width);
+            _settings.MainWindowHeight = Math.Round(bounds.Height);
+        }
+
+        _settings.MainWindowMaximized = _lastWasMaximized;
+    }
+
+    private void PersistWindowBounds()
+    {
+        if (!_boundsInitialized)
+        {
+            return;
+        }
+
+        if (IsVisible && WindowState == WindowState.Normal)
+        {
+            CaptureNormalWindowBounds();
+        }
+        else
+        {
+            SyncBoundsToSettings();
+        }
+
+        try
+        {
+            _settingsStore.Save(_settings);
+        }
+        catch
+        {
+            // 关闭阶段写入窗口位置失败不应阻断正常退出或收起到托盘
+        }
+    }
+
+    private void ApplyResponsiveChrome()
+    {
+        if (ActualWidth <= 0 || ActualHeight <= 0)
+        {
+            return;
+        }
+
+        var scale = Math.Clamp(Math.Min(ActualWidth / BaseWindowWidth, ActualHeight / BaseWindowHeight), 0.84, 1.65);
+
+        AppNameText.FontSize = Math.Round(22d * scale, 1);
+        var badgeFont = Math.Round(14d * scale, 1);
+        StateText.FontSize = badgeFont;
+        BadgeSeparator.FontSize = badgeFont;
+        PressureText.FontSize = badgeFont;
+
+        var navFont = Math.Round(14.5 * scale, 1);
+        OpenSettingsButton.FontSize = navFont;
+        OpenHelpButton.FontSize = navFont;
+        OpenAboutButton.FontSize = navFont;
+
+        var actionFont = Math.Round(15.5 * scale, 1);
+        var actionHeight = Math.Round(44d * scale);
+        PrimaryActionButton.FontSize = actionFont;
+        PrimaryActionButton.MinHeight = actionHeight;
+        SecondaryActionButton.FontSize = actionFont;
+        SecondaryActionButton.MinHeight = actionHeight;
+        TertiaryActionButton.FontSize = actionFont;
+        TertiaryActionButton.MinHeight = actionHeight;
+
+        TrayHintText.FontSize = Math.Round(13d * scale, 1);
+    }
+
+    private void UpdateHeroOrientation()
+    {
+        if (HeroCard.ActualWidth <= 0 || HeroCard.ActualHeight <= 0)
+        {
+            return;
+        }
+
+        var shouldBePortrait = HeroCard.ActualWidth < HeroCard.ActualHeight * 1.05;
+        if (shouldBePortrait == _isPortraitLayout)
+        {
+            return;
+        }
+
+        _isPortraitLayout = shouldBePortrait;
+        if (shouldBePortrait)
+        {
+            HeroColPrimary.Width = new GridLength(1, GridUnitType.Star);
+            HeroColGap.Width = new GridLength(0);
+            HeroColSecondary.Width = new GridLength(0);
+
+            HeroRowPrimary.Height = new GridLength(1.25, GridUnitType.Star);
+            HeroRowGap.Height = new GridLength(12);
+            HeroRowSecondary.Height = new GridLength(0.95, GridUnitType.Star);
+
+            Grid.SetRow(SummaryViewbox, 2);
+            Grid.SetColumn(SummaryViewbox, 0);
+        }
+        else
+        {
+            HeroColPrimary.Width = new GridLength(1.15, GridUnitType.Star);
+            HeroColGap.Width = new GridLength(16);
+            HeroColSecondary.Width = new GridLength(1, GridUnitType.Star);
+
+            HeroRowPrimary.Height = new GridLength(1, GridUnitType.Star);
+            HeroRowGap.Height = new GridLength(0);
+            HeroRowSecondary.Height = new GridLength(0);
+
+            Grid.SetRow(SummaryViewbox, 0);
+            Grid.SetColumn(SummaryViewbox, 2);
+        }
     }
 
     private void ShowCrashRecoveryIfNeeded()
@@ -127,6 +384,8 @@ public partial class MainWindow : Window, IDisposable
 
     private void OnClosing(object? sender, CancelEventArgs e)
     {
+        PersistWindowBounds();
+
         if (_exitRequested)
         {
             return;
@@ -320,6 +579,7 @@ public partial class MainWindow : Window, IDisposable
 
     private void ApplySettings()
     {
+        SyncBoundsToSettings();
         _settingsStore.Save(_settings);
         _localization.Load(_settings.Language);
         _transientStatusMessage = _localization.T("status.settings_saved");

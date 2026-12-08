@@ -1,15 +1,15 @@
 <Window x:Class="ElasticBreath.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="680"
-        Height="476"
-        MinWidth="620"
-        MinHeight="436"
+        Width="740"
+        Height="520"
+        MinWidth="460"
+        MinHeight="340"
         Icon="/Resource/icon.ico"
         FontFamily="{StaticResource AppFontFamily}"
         Background="{StaticResource CanvasBrush}"
         WindowStartupLocation="CenterScreen">
-    <Grid Margin="22,18,22,16">
+    <Grid Margin="20,16,20,14">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
@@ -18,7 +18,7 @@
         </Grid.RowDefinitions>
 
         <!-- 顶栏：应用名 + 状态胶囊 + 轻量文字导航 -->
-        <Grid Grid.Row="0" Margin="2,0,2,16">
+        <Grid Grid.Row="0" Margin="2,0,2,14">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
@@ -26,26 +26,27 @@
 
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock x:Name="AppNameText"
-                           FontSize="20"
+                           FontSize="22"
                            FontWeight="SemiBold"
                            Foreground="{StaticResource TextPrimaryBrush}"
                            VerticalAlignment="Center"/>
                 <Border x:Name="StatusBadge"
                         Margin="12,0,0,0"
-                        Padding="10,4"
-                        CornerRadius="12"
+                        Padding="11,4"
+                        CornerRadius="13"
                         Background="{StaticResource AccentSoftBrush}"
                         VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock x:Name="StateText"
-                                   FontSize="12"
+                                   FontSize="14"
                                    FontWeight="SemiBold"
                                    Foreground="{StaticResource AccentBrush}"/>
-                        <TextBlock Text=" · "
-                                   FontSize="12"
+                        <TextBlock x:Name="BadgeSeparator"
+                                   Text=" · "
+                                   FontSize="14"
                                    Foreground="{StaticResource TextMutedBrush}"/>
                         <TextBlock x:Name="PressureText"
-                                   FontSize="12"
+                                   FontSize="14"
                                    Foreground="{StaticResource TextSecondaryBrush}"/>
                     </StackPanel>
                 </Border>
@@ -66,98 +67,135 @@
             </StackPanel>
         </Grid>
 
-        <!-- 核心极简无边框主卡片：左侧同心进度环 + 右侧统计与实时状态 -->
-        <Border Grid.Row="1" Style="{StaticResource SurfaceCardStyle}" Padding="24,20">
-            <Grid>
+        <!-- 核心主卡片：球与文字均随窗口尺寸自动缩放并尽量顶满，竖屏尺寸自动改为上下排布 -->
+        <Border x:Name="HeroCard"
+                Grid.Row="1"
+                Style="{StaticResource SurfaceCardStyle}"
+                Padding="18,16">
+            <Grid x:Name="HeroGrid">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="244"/>
-                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition x:Name="HeroColPrimary" Width="1.15*"/>
+                    <ColumnDefinition x:Name="HeroColGap" Width="16"/>
+                    <ColumnDefinition x:Name="HeroColSecondary" Width="1*"/>
                 </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition x:Name="HeroRowPrimary" Height="*"/>
+                    <RowDefinition x:Name="HeroRowGap" Height="0"/>
+                    <RowDefinition x:Name="HeroRowSecondary" Height="0"/>
+                </Grid.RowDefinitions>
 
-                <!-- 精确同心进度环：轨道 204px / 线宽 10px => 中线半径 97px，与 ProgressArc (112,112,r=97) 严格零错位 -->
-                <Grid Width="224" Height="224" HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <Ellipse Width="204"
-                             Height="204"
-                             Stroke="{StaticResource RingTrackBrush}"
-                             StrokeThickness="10"/>
-                    <Path x:Name="ProgressArc"
-                          StrokeThickness="10"
-                          StrokeStartLineCap="Round"
-                          StrokeEndLineCap="Round"/>
-                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <TextBlock x:Name="TimerText"
-                                   Text="00:00"
-                                   FontSize="40"
-                                   FontWeight="SemiBold"
-                                   Typography.NumeralAlignment="Tabular"
-                                   HorizontalAlignment="Center"
-                                   Foreground="{StaticResource TextPrimaryBrush}"/>
-                        <TextBlock x:Name="CenterStateText"
-                                   Margin="0,4,0,0"
-                                   FontSize="13"
-                                   FontWeight="Medium"
-                                   HorizontalAlignment="Center"
-                                   Foreground="{StaticResource TextSecondaryBrush}"/>
-                    </StackPanel>
-                </Grid>
+                <!-- 同心进度环：228px 直径 / 12px 线宽 => 中线半径 108px，随可用空间等比放大顶满 -->
+                <Viewbox x:Name="RingViewbox"
+                         Grid.Row="0"
+                         Grid.Column="0"
+                         Stretch="Uniform"
+                         HorizontalAlignment="Stretch"
+                         VerticalAlignment="Stretch">
+                    <Grid Width="240" Height="240">
+                        <Ellipse Width="228"
+                                 Height="228"
+                                 Stroke="{StaticResource RingTrackBrush}"
+                                 StrokeThickness="12"/>
+                        <Path x:Name="ProgressArc"
+                              StrokeThickness="12"
+                              StrokeStartLineCap="Round"
+                              StrokeEndLineCap="Round"/>
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Viewbox MaxWidth="178"
+                                     MaxHeight="74"
+                                     Stretch="Uniform"
+                                     StretchDirection="DownOnly">
+                                <TextBlock x:Name="TimerText"
+                                           Text="00:00"
+                                           FontSize="56"
+                                           FontWeight="SemiBold"
+                                           Typography.NumeralAlignment="Tabular"
+                                           HorizontalAlignment="Center"
+                                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                            </Viewbox>
+                            <TextBlock x:Name="CenterStateText"
+                                       Margin="0,4,0,0"
+                                       FontSize="20"
+                                       FontWeight="Medium"
+                                       HorizontalAlignment="Center"
+                                       Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </StackPanel>
+                    </Grid>
+                </Viewbox>
 
-                <!-- 右侧摘要信息 -->
-                <StackPanel Grid.Column="1" Margin="24,0,0,0" VerticalAlignment="Center">
-                    <TextBlock x:Name="AppSubtitleText"
-                               FontSize="12.5"
-                               Foreground="{StaticResource TextMutedBrush}"
-                               TextWrapping="Wrap"/>
+                <!-- 摘要信息区：固定逻辑画布比例随可用空间等比缩放，避免状态提示条显隐导致文字跳动 -->
+                <Viewbox x:Name="SummaryViewbox"
+                         Grid.Row="0"
+                         Grid.Column="2"
+                         Stretch="Uniform"
+                         HorizontalAlignment="Stretch"
+                         VerticalAlignment="Stretch">
+                    <Grid Width="310" Height="244">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="42"/>
+                        </Grid.RowDefinitions>
 
-                    <TextBlock x:Name="TodayTitleText"
-                               Margin="0,16,0,8"
-                               FontSize="12"
-                               FontWeight="SemiBold"
-                               Foreground="{StaticResource TextMutedBrush}"/>
+                        <StackPanel Grid.Row="0" VerticalAlignment="Center">
+                            <TextBlock x:Name="AppSubtitleText"
+                                       FontSize="13"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       TextTrimming="CharacterEllipsis"/>
 
-                    <TextBlock x:Name="TodayWorkText"
-                               FontSize="15"
-                               FontWeight="SemiBold"
-                               Typography.NumeralAlignment="Tabular"
-                               Foreground="{StaticResource TextPrimaryBrush}"/>
-                    <TextBlock x:Name="TodayRestText"
-                               Margin="0,6,0,0"
-                               FontSize="15"
-                               FontWeight="SemiBold"
-                               Typography.NumeralAlignment="Tabular"
-                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                            <TextBlock x:Name="TodayTitleText"
+                                       Margin="0,8,0,4"
+                                       FontSize="15"
+                                       FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextMutedBrush}"/>
 
-                    <Border Height="1"
-                            Margin="0,16,0,12"
-                            Background="{StaticResource SubtleBrush}"/>
+                            <TextBlock x:Name="TodayWorkText"
+                                       FontSize="24"
+                                       FontWeight="SemiBold"
+                                       Typography.NumeralAlignment="Tabular"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
 
-                    <TextBlock x:Name="MonitorText"
-                               FontSize="12"
-                               Foreground="{StaticResource TextSecondaryBrush}"
-                               TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="TodayRestText"
+                                       Margin="0,4,0,0"
+                                       FontSize="24"
+                                       FontWeight="SemiBold"
+                                       Typography.NumeralAlignment="Tabular"
+                                       Foreground="{StaticResource TextPrimaryBrush}"/>
 
-                    <Border x:Name="StatusBanner"
-                            Margin="0,10,0,0"
-                            Padding="10,6"
-                            CornerRadius="8"
-                            Background="{StaticResource WarningBgBrush}"
-                            Visibility="Collapsed">
-                        <TextBlock x:Name="PendingText"
-                                   FontSize="12"
-                                   TextWrapping="Wrap"
-                                   Foreground="{StaticResource WarningTextBrush}"/>
-                    </Border>
+                            <Border Height="1"
+                                    Margin="0,10,0,8"
+                                    Background="{StaticResource SubtleBrush}"/>
 
-                    <TextBlock x:Name="CornerHintText"
-                               Margin="0,10,0,0"
-                               FontSize="12"
-                               Foreground="{StaticResource TextMutedBrush}"
-                               TextWrapping="Wrap"/>
-                </StackPanel>
+                            <TextBlock x:Name="MonitorText"
+                                       FontSize="15"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       TextTrimming="CharacterEllipsis"/>
+
+                            <TextBlock x:Name="CornerHintText"
+                                       Margin="0,5,0,0"
+                                       FontSize="13.5"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       TextWrapping="Wrap"/>
+                        </StackPanel>
+
+                        <Border x:Name="StatusBanner"
+                                Grid.Row="1"
+                                Padding="10,5"
+                                CornerRadius="8"
+                                Background="{StaticResource WarningBgBrush}"
+                                VerticalAlignment="Bottom"
+                                Visibility="Collapsed">
+                            <TextBlock x:Name="PendingText"
+                                       FontSize="13"
+                                       TextWrapping="Wrap"
+                                       Foreground="{StaticResource WarningTextBrush}"/>
+                        </Border>
+                    </Grid>
+                </Viewbox>
             </Grid>
         </Border>
 
         <!-- 底部正交三按钮操作栏 -->
-        <Grid Grid.Row="2" Margin="0,16,0,0">
+        <Grid Grid.Row="2" Margin="0,14,0,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="1.25*"/>
                 <ColumnDefinition Width="12"/>
@@ -179,12 +217,13 @@
                     Click="ActionButton_Click"/>
         </Grid>
 
-        <!-- 底部轻声提示（移除厚重黄框） -->
+        <!-- 底部轻声提示 -->
         <TextBlock x:Name="TrayHintText"
                    Grid.Row="3"
-                   Margin="0,12,0,0"
-                   FontSize="11.5"
+                   Margin="0,10,0,0"
+                   FontSize="13"
                    Foreground="{StaticResource TextMutedBrush}"
-                   HorizontalAlignment="Center"/>
+                   HorizontalAlignment="Center"
+                   TextTrimming="CharacterEllipsis"/>
     </Grid>
 </Window>

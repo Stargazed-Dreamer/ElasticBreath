@@ -40,19 +40,19 @@ public partial class HelpWindow : Window
 
             var p = new Paragraph
             {
-                Margin = new Thickness(0, 0, 0, 6),
-                LineHeight = 22
+                Margin = new Thickness(0, 0, 0, 8),
+                LineHeight = 26
             };
 
             if (IsHeading(line))
             {
                 p.Inlines.Add(new Run(line)
                 {
-                    FontSize = 14,
+                    FontSize = 16.5,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = HeadingBrush
                 });
-                p.Margin = new Thickness(0, isFirstBlock ? 0 : 12, 0, 6);
+                p.Margin = new Thickness(0, isFirstBlock ? 0 : 14, 0, 6);
             }
             else
             {

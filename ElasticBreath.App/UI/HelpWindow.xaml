@@ -1,10 +1,10 @@
 <Window x:Class="ElasticBreath.App.UI.HelpWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="640"
-        Height="500"
+        Width="700"
+        Height="560"
         MinWidth="560"
-        MinHeight="420"
+        MinHeight="440"
         Icon="/Resource/icon.ico"
         FontFamily="{StaticResource AppFontFamily}"
         Background="{StaticResource CanvasBrush}"
@@ -17,7 +17,7 @@
         </Grid.RowDefinitions>
 
         <TextBlock x:Name="HeadingText"
-                   FontSize="20"
+                   FontSize="22"
                    FontWeight="SemiBold"
                    Foreground="{StaticResource TextPrimaryBrush}"/>
 
@@ -30,17 +30,17 @@
                                       IsToolBarVisible="False">
                 <FlowDocument x:Name="Doc"
                               FontFamily="{StaticResource AppFontFamily}"
-                              FontSize="13"
+                              FontSize="15"
                               Foreground="{StaticResource TextPrimaryBrush}"
                               TextAlignment="Left"
-                              PagePadding="0"/>
+                              PagePadding="0,0,8,0"/>
             </FlowDocumentScrollViewer>
         </Border>
 
         <Button Grid.Row="2"
                 x:Name="CloseButton"
                 Style="{StaticResource PrimaryButtonStyle}"
-                MinWidth="96"
+                MinWidth="108"
                 HorizontalAlignment="Right"
                 Click="CloseButton_Click"/>
     </Grid>

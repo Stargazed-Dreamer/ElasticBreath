@@ -65,6 +65,7 @@ ElasticBreath 是一个 Windows WPF（.NET 8）单实例便携应用，采用轻
 | `IInputMonitor.cs` / `InputMonitor.cs` | 系统空闲时长采样抽象与 Windows 实现（无状态，封装 `Win32Native.TryGetIdleDuration` 与远程过滤）。 |
 | `ISessionMonitor.cs` / `SessionMonitor.cs` | 会话与电源事件抽象（`SessionEventKind`）与 Windows 实现（订阅 `SessionSwitch` + `PowerModeChanged`）。 |
 | `SnapshotViewMapper.cs` | **纯逻辑视图映射器**。统一计算正交三按钮状态、状态/压力文案键、光晕厚度、覆盖层状态、三级顶部进度条显隐、归来即隐藏休息绿晕以及「柔雾暖纸」圆环配色。 |
+| `WindowBoundsHelper.cs` | **纯逻辑窗口边界恢复校验**。基于在线显示器物理工作区校验主窗口记忆位置与尺寸，若原外接显示器已拔除则安全钳位并居中回主屏。 |
 | `OverlayCoordinator.cs` | 覆盖层与多屏交互协调器（`IDisposable`）。托管主控屏 `EdgeOverlayWindow`、副屏 `SecondaryMonitorFlashService`、角落触发 `CornerTriggerService`、`CornerIndicatorWindow`、`ToastWindow` 与 250ms 轮询（同时负责副屏光标跨屏 250ms 实时跟随）。 |
 | `CornerTriggerService.cs` | **纯逻辑角落触发器（无 WPF 依赖）**。使用自定义 `ScreenRect`/`ScreenPoint` 与可注入时钟 `Func<DateTime>`；严格校验左上角热区上下界（消除左侧/上方副屏负坐标误触）并提供 `Reset()`。 |
 | `DisplayTargetService.cs` | 静态显示器服务：`GetTargetScreen` 返回可空 `Screen?`（无显示器时不崩溃）；`IsFullscreenForeground` 排除本进程窗口以及桌面/任务栏外壳类名。 |

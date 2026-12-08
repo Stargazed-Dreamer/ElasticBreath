@@ -123,6 +123,7 @@ public sealed class SettingsStore
         var rawExprs = new Dictionary<string, string>(StringComparer.Ordinal);
         MigrateLegacyFields(obj);
         NormalizeNumericFields(obj, rawExprs);
+        NormalizeOptionalWindowBounds(obj);
 
         try
         {
@@ -312,6 +313,36 @@ public sealed class SettingsStore
             {
                 obj.Remove(fieldName);
             }
+        }
+    }
+
+    private static readonly string[] OptionalWindowBoundsFields =
+    [
+        "mainWindowLeft",
+        "mainWindowTop",
+        "mainWindowWidth",
+        "mainWindowHeight"
+    ];
+
+    private static void NormalizeOptionalWindowBounds(JsonObject obj)
+    {
+        foreach (var field in OptionalWindowBoundsFields)
+        {
+            if (!obj.TryGetPropertyValue(field, out var node) || node is null)
+            {
+                continue;
+            }
+
+            if (node is not JsonValue jv || !jv.TryGetValue(out double value) || !double.IsFinite(value))
+            {
+                obj.Remove(field);
+            }
+        }
+
+        if (obj.TryGetPropertyValue("mainWindowMaximized", out var maxNode)
+            && (maxNode is not JsonValue maxVal || !maxVal.TryGetValue(out bool _)))
+        {
+            obj.Remove("mainWindowMaximized");
         }
     }
 

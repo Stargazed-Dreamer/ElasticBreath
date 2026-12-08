@@ -99,6 +99,25 @@ public sealed class ElasticBreathSettings
 
     public string PreferredDisplay { get; set; } = "auto";
 
+    /// <summary>上次关闭主窗口时的左边缘坐标（物理像素；未记录时为 null，居中显示）。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? MainWindowLeft { get; set; }
+
+    /// <summary>上次关闭主窗口时的顶边缘坐标（物理像素）。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? MainWindowTop { get; set; }
+
+    /// <summary>上次关闭主窗口时的正常宽度（物理像素）。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? MainWindowWidth { get; set; }
+
+    /// <summary>上次关闭主窗口时的正常高度（物理像素）。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? MainWindowHeight { get; set; }
+
+    /// <summary>上次关闭主窗口时是否处于最大化状态。</summary>
+    public bool MainWindowMaximized { get; set; }
+
     /// <summary>用户在设置界面输入的原始表达式文本（如 "35*60"），仅用于保存时替换回对应数值字段。</summary>
     [JsonIgnore]
     public Dictionary<string, string> RawExpressions { get; set; } = new();
@@ -167,6 +186,17 @@ public sealed class ElasticBreathSettings
 
         PreferredDisplay = string.IsNullOrWhiteSpace(PreferredDisplay) ? "auto" : PreferredDisplay.Trim();
         Language = string.IsNullOrWhiteSpace(Language) ? "zh-CN" : Language.Trim();
+
+        MainWindowLeft = SanitizeOptionalCoordinate(MainWindowLeft);
+        MainWindowTop = SanitizeOptionalCoordinate(MainWindowTop);
+        MainWindowWidth = SanitizeOptionalDimension(MainWindowWidth);
+        MainWindowHeight = SanitizeOptionalDimension(MainWindowHeight);
         return this;
     }
+
+    private static double? SanitizeOptionalCoordinate(double? value)
+        => value is double v && double.IsFinite(v) && v >= -32000 && v <= 32000 ? v : null;
+
+    private static double? SanitizeOptionalDimension(double? value)
+        => value is double v && double.IsFinite(v) && v > 0 && v <= 16000 ? v : null;
 }
