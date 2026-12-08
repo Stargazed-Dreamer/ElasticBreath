@@ -1,22 +1,19 @@
 using System.Windows;
 using System.Windows.Documents;
+using System.Windows.Media;
 using ElasticBreath.App.Services;
+using MediaColor = System.Windows.Media.Color;
 
 namespace ElasticBreath.App.UI;
 
 /// <summary>
-/// 帮助窗口：以 FlowDocument 渲染功能说明，标题段加粗着色，正文段常规，
-/// 通过解析 i18n 的 help.body 文本（以 \n 分行、以【...】或 [...] 开头识别为小标题）生成段落。
+/// 帮助窗口：以 FlowDocument 渲染双语使用说明，使用冻结画刷区分鼠尾草绿小标题与正文段落。
 /// </summary>
 public partial class HelpWindow : Window
 {
-    private const string HeadingColor = "#FF1C4C35";
-    private const string BodyColor = "#FF1E3F30";
+    private static readonly SolidColorBrush HeadingBrush = CreateFrozenBrush(MediaColor.FromRgb(47, 125, 91));
+    private static readonly SolidColorBrush BodyBrush = CreateFrozenBrush(MediaColor.FromRgb(48, 54, 50));
 
-    /// <summary>
-    /// 构造函数，初始化帮助窗口并填充本地化文本。
-    /// </summary>
-    /// <param name="localization">本地化服务实例。</param>
     public HelpWindow(LocalizationService localization)
     {
         InitializeComponent();
@@ -27,15 +24,11 @@ public partial class HelpWindow : Window
         RenderBody(localization.T("help.body"));
     }
 
-    /// <summary>
-    /// 将 help.body 文本渲染为 FlowDocument 段落。
-    /// 规则：按 \n 拆行；以【...】或 [...] 开头的行视为小标题，加粗加深色；
-    /// 空行作为段落分隔；以“·”或“-”开头的行保持原样（列表项）；其余为正文。
-    /// </summary>
     private void RenderBody(string body)
     {
         Doc.Blocks.Clear();
         var lines = body.Split('\n');
+        var isFirstBlock = true;
 
         foreach (var rawLine in lines)
         {
@@ -48,47 +41,45 @@ public partial class HelpWindow : Window
             var p = new Paragraph
             {
                 Margin = new Thickness(0, 0, 0, 6),
-                LineHeight = 20
+                LineHeight = 22
             };
 
             if (IsHeading(line))
             {
                 p.Inlines.Add(new Run(line)
                 {
+                    FontSize = 14,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = new System.Windows.Media.SolidColorBrush(
-                        (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(HeadingColor))
+                    Foreground = HeadingBrush
                 });
-                p.Margin = new Thickness(0, 8, 0, 4);
+                p.Margin = new Thickness(0, isFirstBlock ? 0 : 12, 0, 6);
             }
             else
             {
                 p.Inlines.Add(new Run(line)
                 {
-                    Foreground = new System.Windows.Media.SolidColorBrush(
-                        (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(BodyColor))
+                    Foreground = BodyBrush
                 });
             }
 
             Doc.Blocks.Add(p);
+            isFirstBlock = false;
         }
     }
 
-    /// <summary>
-    /// 判断一行是否为小标题：以【...】或 [...] 包裹开头，或以“数字.”开头但非列表项。
-    /// </summary>
+    /// <summary>判断一行是否为小标题（以【...】或 [...] 开头）。</summary>
     private static bool IsHeading(string line)
     {
         var t = line.TrimStart();
-        if (t.StartsWith('【') || t.StartsWith('['))
-        {
-            return true;
-        }
-        return false;
+        return t.StartsWith('【') || t.StartsWith('[');
     }
 
-    private void CloseButton_Click(object sender, RoutedEventArgs e)
+    private static SolidColorBrush CreateFrozenBrush(MediaColor color)
     {
-        Close();
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
     }
+
+    private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
 }

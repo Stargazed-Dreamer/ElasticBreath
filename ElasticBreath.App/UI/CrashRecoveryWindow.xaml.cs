@@ -1,25 +1,33 @@
+using System.Globalization;
 using System.Text;
 using System.Windows;
+using System.Windows.Threading;
 using ElasticBreath.App.Services;
 
 namespace ElasticBreath.App.UI;
 
 /// <summary>
-/// 崩溃恢复提示窗口。
-/// 应用启动时若检测到上次崩溃遗留的日志，弹出此窗口展示崩溃详情，
-/// 用户可复制日志用于反馈，或确认后清除日志。
-/// 设计参考：design.md §7（"下次启动提示"）。
+/// 崩溃恢复提示窗口：启动时发现未处理崩溃日志后展示详情，支持一键复制（带内联已复制反馈）或确认清除。
 /// </summary>
 public partial class CrashRecoveryWindow : Window
 {
+    private readonly LocalizationService _localization;
     private readonly IReadOnlyList<CrashLogEntry> _entries;
+    private readonly DispatcherTimer _copyResetTimer;
+    private readonly string _detailText;
 
-    /// <param name="localization">本地化服务</param>
-    /// <param name="entries">待展示的崩溃日志条目</param>
     public CrashRecoveryWindow(LocalizationService localization, IReadOnlyList<CrashLogEntry> entries)
     {
         InitializeComponent();
+        _localization = localization;
         _entries = entries;
+
+        _copyResetTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1800) };
+        _copyResetTimer.Tick += (_, _) =>
+        {
+            _copyResetTimer.Stop();
+            CopyButton.Content = _localization.T("crash.copy");
+        };
 
         Title = localization.T("crash.title");
         HeadingText.Text = localization.T("crash.heading");
@@ -27,13 +35,19 @@ public partial class CrashRecoveryWindow : Window
         CopyButton.Content = localization.T("crash.copy");
         DismissButton.Content = localization.T("crash.dismiss");
 
-        DetailTextBox.Text = BuildDetailText();
+        _detailText = BuildDetailText();
+        DetailTextBox.Text = _detailText;
     }
 
-    /// <summary>将所有崩溃条目拼接为可读文本。</summary>
     private string BuildDetailText()
     {
         var sb = new StringBuilder();
+        var fileLabel = _localization.T("crash.detail.file");
+        var timeLabel = _localization.T("crash.detail.time");
+        var unknownTime = _localization.T("crash.detail.unknown_time");
+        var sourceLabel = _localization.T("crash.detail.source");
+        var messageLabel = _localization.T("crash.detail.message");
+
         for (var i = 0; i < _entries.Count; i++)
         {
             var e = _entries[i];
@@ -43,14 +57,19 @@ public partial class CrashRecoveryWindow : Window
                 sb.AppendLine("────────────────────────────────────────");
                 sb.AppendLine();
             }
-            sb.AppendLine($"# {i + 1}/{_entries.Count}");
-            sb.AppendLine($"文件: {e.FilePath}");
-            sb.AppendLine($"时间: {(e.Timestamp == DateTime.MinValue ? "未知" : e.Timestamp.ToString("yyyy-MM-dd HH:mm:ss.fff"))}");
-            sb.AppendLine($"来源: {e.Source}");
-            sb.AppendLine($"消息: {e.Message}");
+
+            sb.AppendLine(CultureInfo.InvariantCulture, $"# {i + 1}/{_entries.Count}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"{fileLabel}: {e.FilePath}");
+            var formattedTime = e.Timestamp == DateTime.MinValue
+                ? unknownTime
+                : e.Timestamp.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture);
+            sb.AppendLine(CultureInfo.InvariantCulture, $"{timeLabel}: {formattedTime}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"{sourceLabel}: {e.Source}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"{messageLabel}: {e.Message}");
             sb.AppendLine();
             sb.AppendLine(e.FullContent);
         }
+
         return sb.ToString();
     }
 
@@ -58,18 +77,26 @@ public partial class CrashRecoveryWindow : Window
     {
         try
         {
-            System.Windows.Clipboard.SetText(BuildDetailText());
+            System.Windows.Clipboard.SetText(_detailText);
+            _copyResetTimer.Stop();
+            CopyButton.Content = _localization.T("status.copied");
+            _copyResetTimer.Start();
         }
         catch
         {
-            // 某些环境剪贴板不可用，忽略
+            // 某些环境剪贴板不可用时静默忽略
         }
     }
 
     private void DismissButton_Click(object sender, RoutedEventArgs e)
     {
-        // 用户确认后清除所有崩溃日志，避免下次启动重复提示
         CrashRecoveryService.DeleteAll();
         Close();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _copyResetTimer.Stop();
+        base.OnClosed(e);
     }
 }

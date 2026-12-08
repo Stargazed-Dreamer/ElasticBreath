@@ -1,148 +1,190 @@
 <Window x:Class="ElasticBreath.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        mc:Ignorable="d"
-        Width="760"
-        Height="620"
-        MinWidth="700"
-        MinHeight="560"
+        Width="680"
+        Height="476"
+        MinWidth="620"
+        MinHeight="436"
         Icon="/Resource/icon.ico"
-        Background="#F4FAF7">
-    <Grid Margin="18">
+        FontFamily="{StaticResource AppFontFamily}"
+        Background="{StaticResource CanvasBrush}"
+        WindowStartupLocation="CenterScreen">
+    <Grid Margin="22,18,22,16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="300"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <Grid Grid.Row="0">
+        <!-- 顶栏：应用名 + 状态胶囊 + 轻量文字导航 -->
+        <Grid Grid.Row="0" Margin="2,0,2,16">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <StackPanel>
+
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock x:Name="AppNameText"
-                           FontSize="30"
+                           FontSize="20"
                            FontWeight="SemiBold"
-                           Foreground="#FF18422E"/>
-                <TextBlock x:Name="AppSubtitleText"
-                           Margin="0,4,0,0"
-                           FontSize="13"
-                           Foreground="#FF4A7160"/>
+                           Foreground="{StaticResource TextPrimaryBrush}"
+                           VerticalAlignment="Center"/>
+                <Border x:Name="StatusBadge"
+                        Margin="12,0,0,0"
+                        Padding="10,4"
+                        CornerRadius="12"
+                        Background="{StaticResource AccentSoftBrush}"
+                        VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock x:Name="StateText"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource AccentBrush}"/>
+                        <TextBlock Text=" · "
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextMutedBrush}"/>
+                        <TextBlock x:Name="PressureText"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                    </StackPanel>
+                </Border>
             </StackPanel>
-            <Border Grid.Column="1"
-                    Background="#FFE9F5EE"
-                    BorderBrush="#FFBCDCCC"
-                    BorderThickness="1"
-                    CornerRadius="8"
-                    Padding="10,8"
-                    VerticalAlignment="Top">
-                <StackPanel>
-                    <TextBlock x:Name="StateText"
-                               FontSize="14"
-                               FontWeight="SemiBold"
-                               Foreground="#FF18422E"/>
-                    <TextBlock x:Name="PressureText"
-                               Margin="0,4,0,0"
-                               FontSize="12"
-                               Foreground="#FF2B5A45"/>
-                </StackPanel>
-            </Border>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="OpenSettingsButton"
+                        Style="{StaticResource GhostButtonStyle}"
+                        Click="OpenSettingsButton_Click"/>
+                <Button x:Name="OpenHelpButton"
+                        Style="{StaticResource GhostButtonStyle}"
+                        Margin="2,0,0,0"
+                        Click="OpenHelpButton_Click"/>
+                <Button x:Name="OpenAboutButton"
+                        Style="{StaticResource GhostButtonStyle}"
+                        Margin="2,0,0,0"
+                        Click="OpenAboutButton_Click"/>
+            </StackPanel>
         </Grid>
 
-        <Grid Grid.Row="1" Margin="0,14,0,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="320"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
+        <!-- 核心极简无边框主卡片：左侧同心进度环 + 右侧统计与实时状态 -->
+        <Border Grid.Row="1" Style="{StaticResource SurfaceCardStyle}" Padding="24,20">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="244"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
 
-            <Grid Width="280" Height="280" HorizontalAlignment="Center" VerticalAlignment="Center">
-                <Ellipse Stroke="#33222222" StrokeThickness="8"/>
-                <Path x:Name="ProgressArc"
-                      Stroke="#FF32B265"
-                      StrokeThickness="10"
-                      StrokeStartLineCap="Round"
-                      StrokeEndLineCap="Round"/>
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <TextBlock x:Name="TimerText"
-                               Text="00:00"
-                               FontSize="42"
-                               FontWeight="SemiBold"
-                               HorizontalAlignment="Center"
-                               Foreground="#FF183D30"/>
-                    <TextBlock x:Name="CenterStateText"
-                               Margin="0,6,0,0"
-                               FontSize="15"
-                               HorizontalAlignment="Center"
-                               Foreground="#FF2A654D"/>
-                </StackPanel>
-            </Grid>
+                <!-- 精确同心进度环：轨道 204px / 线宽 10px => 中线半径 97px，与 ProgressArc (112,112,r=97) 严格零错位 -->
+                <Grid Width="224" Height="224" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Ellipse Width="204"
+                             Height="204"
+                             Stroke="{StaticResource RingTrackBrush}"
+                             StrokeThickness="10"/>
+                    <Path x:Name="ProgressArc"
+                          StrokeThickness="10"
+                          StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round"/>
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <TextBlock x:Name="TimerText"
+                                   Text="00:00"
+                                   FontSize="40"
+                                   FontWeight="SemiBold"
+                                   Typography.NumeralAlignment="Tabular"
+                                   HorizontalAlignment="Center"
+                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+                        <TextBlock x:Name="CenterStateText"
+                                   Margin="0,4,0,0"
+                                   FontSize="13"
+                                   FontWeight="Medium"
+                                   HorizontalAlignment="Center"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                    </StackPanel>
+                </Grid>
 
-            <Border Grid.Column="1"
-                    Margin="16,10,0,10"
-                    Padding="14"
-                    CornerRadius="12"
-                    Background="#FFF0F7F3"
-                    BorderThickness="1"
-                    BorderBrush="#FFD1E8DC">
-                <StackPanel>
+                <!-- 右侧摘要信息 -->
+                <StackPanel Grid.Column="1" Margin="24,0,0,0" VerticalAlignment="Center">
+                    <TextBlock x:Name="AppSubtitleText"
+                               FontSize="12.5"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               TextWrapping="Wrap"/>
+
                     <TextBlock x:Name="TodayTitleText"
-                               FontSize="16"
+                               Margin="0,16,0,8"
+                               FontSize="12"
                                FontWeight="SemiBold"
-                               Foreground="#FF18422E"/>
+                               Foreground="{StaticResource TextMutedBrush}"/>
+
                     <TextBlock x:Name="TodayWorkText"
-                               Margin="0,10,0,0"
-                               FontSize="13"
-                               Foreground="#FF365E4D"/>
+                               FontSize="15"
+                               FontWeight="SemiBold"
+                               Typography.NumeralAlignment="Tabular"
+                               Foreground="{StaticResource TextPrimaryBrush}"/>
                     <TextBlock x:Name="TodayRestText"
                                Margin="0,6,0,0"
-                               FontSize="13"
-                               Foreground="#FF365E4D"/>
+                               FontSize="15"
+                               FontWeight="SemiBold"
+                               Typography.NumeralAlignment="Tabular"
+                               Foreground="{StaticResource TextPrimaryBrush}"/>
+
+                    <Border Height="1"
+                            Margin="0,16,0,12"
+                            Background="{StaticResource SubtleBrush}"/>
+
                     <TextBlock x:Name="MonitorText"
-                               Margin="0,14,0,0"
                                FontSize="12"
-                               Foreground="#FF577A6A"/>
-                    <TextBlock x:Name="PendingText"
-                               Margin="0,14,0,0"
-                               FontSize="12"
-                               TextWrapping="Wrap"
-                               Foreground="#FF8C5100"/>
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               TextTrimming="CharacterEllipsis"/>
+
+                    <Border x:Name="StatusBanner"
+                            Margin="0,10,0,0"
+                            Padding="10,6"
+                            CornerRadius="8"
+                            Background="{StaticResource WarningBgBrush}"
+                            Visibility="Collapsed">
+                        <TextBlock x:Name="PendingText"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"
+                                   Foreground="{StaticResource WarningTextBrush}"/>
+                    </Border>
+
                     <TextBlock x:Name="CornerHintText"
-                               Margin="0,18,0,0"
+                               Margin="0,10,0,0"
                                FontSize="12"
-                               Foreground="#FF5B5B5B"
+                               Foreground="{StaticResource TextMutedBrush}"
                                TextWrapping="Wrap"/>
                 </StackPanel>
-            </Border>
+            </Grid>
+        </Border>
+
+        <!-- 底部正交三按钮操作栏 -->
+        <Grid Grid.Row="2" Margin="0,16,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.25*"/>
+                <ColumnDefinition Width="12"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="12"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Button x:Name="PrimaryActionButton"
+                    Grid.Column="0"
+                    Style="{StaticResource PrimaryButtonStyle}"
+                    Click="ActionButton_Click"/>
+            <Button x:Name="SecondaryActionButton"
+                    Grid.Column="2"
+                    Style="{StaticResource SecondaryButtonStyle}"
+                    Click="ActionButton_Click"/>
+            <Button x:Name="TertiaryActionButton"
+                    Grid.Column="4"
+                    Style="{StaticResource SecondaryButtonStyle}"
+                    Click="ActionButton_Click"/>
         </Grid>
 
-        <UniformGrid Grid.Row="2" Margin="0,14,0,0" Columns="4">
-            <Button x:Name="StartWorkButton" Margin="4" Height="40" Click="StartWorkButton_Click"/>
-            <Button x:Name="StartRestButton" Margin="4" Height="40" Click="StartRestButton_Click"/>
-            <Button x:Name="StopButton" Margin="4" Height="40" Click="StopButton_Click"/>
-            <Button x:Name="PauseRemindersButton" Margin="4" Height="40" Click="PauseRemindersButton_Click"/>
-        </UniformGrid>
-
-        <UniformGrid Grid.Row="3" Margin="0,8,0,0" Columns="3">
-            <Button x:Name="OpenSettingsButton" Margin="5" Height="36" Click="OpenSettingsButton_Click"/>
-            <Button x:Name="OpenHelpButton" Margin="5" Height="36" Click="OpenHelpButton_Click"/>
-            <Button x:Name="OpenAboutButton" Margin="5" Height="36" Click="OpenAboutButton_Click"/>
-        </UniformGrid>
-
-        <Border Grid.Row="4"
-                Margin="0,12,0,0"
-                Padding="10,8"
-                BorderThickness="1"
-                BorderBrush="#FFE1C79A"
-                Background="#FFFFF7EB"
-                CornerRadius="8">
-            <TextBlock x:Name="TrayHintText"
-                       Foreground="#FF8E5B00"
-                       FontSize="12"/>
-        </Border>
+        <!-- 底部轻声提示（移除厚重黄框） -->
+        <TextBlock x:Name="TrayHintText"
+                   Grid.Row="3"
+                   Margin="0,12,0,0"
+                   FontSize="11.5"
+                   Foreground="{StaticResource TextMutedBrush}"
+                   HorizontalAlignment="Center"/>
     </Grid>
 </Window>

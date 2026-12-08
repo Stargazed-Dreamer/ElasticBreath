@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Windows;
+using System.Windows.Threading;
 using Controls = System.Windows.Controls;
 using ElasticBreath.App.Domain;
 using ElasticBreath.App.Services;
@@ -7,11 +8,15 @@ using Forms = System.Windows.Forms;
 
 namespace ElasticBreath.App.UI;
 
+/// <summary>
+/// 设置窗口：提供 4 张无边框卡片分组、滑动开关、实时算式校验、离线主控屏保留与内联应用反馈。
+/// </summary>
 public partial class SettingsWindow : Window
 {
     private readonly ElasticBreathSettings _settings;
     private readonly LocalizationService _localization;
     private readonly Dictionary<Controls.TextBox, Controls.TextBlock> _errors = new();
+    private readonly DispatcherTimer _feedbackTimer;
     private bool _isLoading;
 
     public SettingsWindow(ElasticBreathSettings settings, LocalizationService localization)
@@ -19,9 +24,20 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         _settings = settings;
         _localization = localization;
+
+        _feedbackTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(2400)
+        };
+        _feedbackTimer.Tick += (_, _) =>
+        {
+            _feedbackTimer.Stop();
+            FeedbackText.Visibility = Visibility.Collapsed;
+        };
+
         BindErrorBlocks();
         ApplyLocalization();
-        PopulateCombos();
+        PopulateCombos(_settings.PreferredDisplay);
         LoadValues();
         ValidateAll();
     }
@@ -49,10 +65,10 @@ public partial class SettingsWindow : Window
     private void ApplyLocalization()
     {
         Title = _localization.T("settings.title");
-        TimeGroup.Header = _localization.T("settings.group.time");
-        InteractionGroup.Header = _localization.T("settings.group.interaction");
-        VisualGroup.Header = _localization.T("settings.group.visual");
-        DisplayGroup.Header = _localization.T("settings.group.display");
+        TimeGroupTitle.Text = _localization.T("settings.group.time");
+        InteractionGroupTitle.Text = _localization.T("settings.group.interaction");
+        VisualGroupTitle.Text = _localization.T("settings.group.visual");
+        GeneralGroupTitle.Text = _localization.T("settings.group.general");
 
         MinWorkLabel.Text = LabeledRange("settings.min_work", ElasticBreathSettings.MinWorkSecondsMin, ElasticBreathSettings.MinWorkSecondsMax);
         MaxWorkLabel.Text = LabeledRange("settings.max_work", ElasticBreathSettings.MaxWorkSecondsMin, ElasticBreathSettings.MaxWorkSecondsMax);
@@ -90,7 +106,6 @@ public partial class SettingsWindow : Window
     private string LabeledRange(string labelKey, int min, int max)
         => _localization.Tf("settings.label_with_range", _localization.T(labelKey), min, max);
 
-    /* 优先使用用户保存的原始表达式（如 "35*60"），否则回退到数值的字符串形式 */
     private string GetRawOrValue(string key, double value)
     {
         if (_settings.RawExpressions.TryGetValue(key, out var raw) && !string.IsNullOrWhiteSpace(raw))
@@ -100,21 +115,37 @@ public partial class SettingsWindow : Window
         return value.ToString(CultureInfo.InvariantCulture);
     }
 
-    private void PopulateCombos()
+    private void PopulateCombos(string? configuredDisplay)
     {
-        LanguageBox.ItemsSource = _localization.AvailableLanguages;
-        if (LanguageBox.Items.Count == 0)
-        {
-            LanguageBox.Items.Add("zh-CN");
-            LanguageBox.Items.Add("en-US");
-        }
+        var languages = _localization.AvailableLanguages;
+        LanguageBox.ItemsSource = languages.Count > 0 ? languages : new[] { "zh-CN", "en-US" };
 
         PreferredDisplayBox.Items.Clear();
         PreferredDisplayBox.Items.Add(new DisplayItem("auto", _localization.T("settings.display.auto")));
-        foreach (var screen in Forms.Screen.AllScreens)
+
+        var screens = Forms.Screen.AllScreens;
+        var hasConfiguredOnline = false;
+        foreach (var screen in screens)
         {
-            PreferredDisplayBox.Items.Add(new DisplayItem(screen.DeviceName, $"{screen.DeviceName} ({screen.Bounds.Width}x{screen.Bounds.Height})"));
+            if (string.Equals(screen.DeviceName, configuredDisplay, StringComparison.OrdinalIgnoreCase))
+            {
+                hasConfiguredOnline = true;
+            }
+            PreferredDisplayBox.Items.Add(new DisplayItem(
+                screen.DeviceName,
+                $"{screen.DeviceName} ({screen.Bounds.Width}×{screen.Bounds.Height})"));
         }
+
+        // 若用户此前指定的外接显示器当前已拔除，仍保留该离线选项，避免下拉框变空白覆盖配置
+        if (!string.IsNullOrWhiteSpace(configuredDisplay)
+            && !string.Equals(configuredDisplay, "auto", StringComparison.OrdinalIgnoreCase)
+            && !hasConfiguredOnline)
+        {
+            PreferredDisplayBox.Items.Add(new DisplayItem(
+                configuredDisplay,
+                _localization.Tf("settings.display.offline", configuredDisplay)));
+        }
+
         PreferredDisplayBox.DisplayMemberPath = nameof(DisplayItem.Label);
         PreferredDisplayBox.SelectedValuePath = nameof(DisplayItem.Value);
 
@@ -162,6 +193,10 @@ public partial class SettingsWindow : Window
 
     private void TopBarWorkToggle_Changed(object sender, RoutedEventArgs e)
     {
+        if (_isLoading)
+        {
+            return;
+        }
         UpdateTopBarSafeToggleState();
     }
 
@@ -186,18 +221,32 @@ public partial class SettingsWindow : Window
 
     private void ApplyButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!TryApplyValues(showMessage: true))
+        if (!TryApplyValues())
         {
+            ShowInlineFeedback(_localization.T("status.invalid_settings"), isError: true);
             return;
         }
 
         SettingsApplied?.Invoke(this, EventArgs.Empty);
+
+        // 语言可能在应用时切换，立即刷新当前设置窗文案并保留选项
+        var selectedDisplay = _settings.PreferredDisplay;
+        var selectedClose = _settings.CloseBehaviorOnMainWindowClose;
+        var selectedLanguage = _settings.Language;
+        ApplyLocalization();
+        PopulateCombos(selectedDisplay);
+        LanguageBox.SelectedItem = selectedLanguage;
+        PreferredDisplayBox.SelectedValue = string.IsNullOrWhiteSpace(selectedDisplay) ? "auto" : selectedDisplay;
+        CloseBehaviorBox.SelectedValue = selectedClose;
+
+        ShowInlineFeedback(_localization.T("status.applied"), isError: false);
     }
 
     private void SaveButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!TryApplyValues(showMessage: true))
+        if (!TryApplyValues())
         {
+            ShowInlineFeedback(_localization.T("status.invalid_settings"), isError: true);
             return;
         }
 
@@ -206,14 +255,22 @@ public partial class SettingsWindow : Window
         Close();
     }
 
-    private bool TryApplyValues(bool showMessage)
+    private void ShowInlineFeedback(string message, bool isError)
+    {
+        _feedbackTimer.Stop();
+        FeedbackText.Text = message;
+        FeedbackText.Foreground = (System.Windows.Media.Brush)FindResource(isError ? "DangerTextBrush" : "AccentBrush");
+        FeedbackText.Visibility = Visibility.Visible;
+        if (!isError)
+        {
+            _feedbackTimer.Start();
+        }
+    }
+
+    private bool TryApplyValues()
     {
         if (!ValidateAll())
         {
-            if (showMessage)
-            {
-                System.Windows.MessageBox.Show(_localization.T("dialog.invalid_settings_body"), _localization.T("dialog.invalid_settings_title"), MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
             return false;
         }
 
@@ -246,6 +303,7 @@ public partial class SettingsWindow : Window
         SaveRawExpression("glowMaxThicknessPixels", GlowMaxPxBox.Text);
         SaveRawExpression("overlayOpacity", OverlayOpacityBox.Text);
         SaveRawExpression("reTopmostIntervalSeconds", ReTopmostIntervalBox.Text);
+
         _settings.Language = LanguageBox.SelectedItem?.ToString() ?? "zh-CN";
         _settings.PreferredDisplay = (PreferredDisplayBox.SelectedValue?.ToString() ?? "auto").Trim();
         _settings.CloseBehaviorOnMainWindowClose = CloseBehaviorBox.SelectedValue is CloseBehavior b ? b : CloseBehavior.MinimizeToTray;
@@ -315,7 +373,6 @@ public partial class SettingsWindow : Window
             }
         }
 
-        /* 周期性置顶间隔验证 */
         if (!ValidateInt(ReTopmostIntervalBox,
             ElasticBreathSettings.ReTopmostIntervalSecondsMin, ElasticBreathSettings.ReTopmostIntervalSecondsMax))
         {
@@ -398,6 +455,7 @@ public partial class SettingsWindow : Window
         foreach (var entry in _errors.Values)
         {
             entry.Text = string.Empty;
+            entry.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -406,6 +464,7 @@ public partial class SettingsWindow : Window
         if (_errors.TryGetValue(box, out var block))
         {
             block.Text = message;
+            block.Visibility = Visibility.Visible;
         }
     }
 
@@ -413,6 +472,12 @@ public partial class SettingsWindow : Window
     {
         DialogResult = false;
         Close();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _feedbackTimer.Stop();
+        base.OnClosed(e);
     }
 
     private sealed record DisplayItem(string Value, string Label);

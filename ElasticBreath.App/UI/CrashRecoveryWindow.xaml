@@ -1,67 +1,71 @@
 <Window x:Class="ElasticBreath.App.UI.CrashRecoveryWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="640"
-        Height="460"
+        Width="650"
+        Height="470"
         MinWidth="560"
         MinHeight="380"
         Icon="/Resource/icon.ico"
-        Background="#FDF6F4"
+        FontFamily="{StaticResource AppFontFamily}"
+        Background="{StaticResource CanvasBrush}"
         ResizeMode="CanResize"
         WindowStartupLocation="CenterOwner">
-    <Grid Margin="16">
+    <Grid Margin="22,20,22,18">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <TextBlock x:Name="HeadingText"
-                   Grid.Row="0"
-                   FontSize="22"
-                   FontWeight="SemiBold"
-                   Foreground="#FF8A3324"/>
-
-        <TextBlock x:Name="DescriptionText"
-                   Grid.Row="1"
-                   Margin="0,8,0,12"
-                   TextWrapping="Wrap"
-                   Foreground="#FF5A3A30"
-                   LineHeight="20"/>
-
-        <Border Grid.Row="2"
-                Margin="0,0,0,12"
-                Padding="12"
-                Background="#FFFFFBFA"
-                BorderBrush="#FFE4C3BB"
-                BorderThickness="1"
-                CornerRadius="8">
-            <ScrollViewer VerticalScrollBarVisibility="Auto"
-                          HorizontalScrollBarVisibility="Auto">
-                <TextBox x:Name="DetailTextBox"
-                         IsReadOnly="True"
-                         BorderThickness="0"
-                         Background="Transparent"
-                         FontFamily="Consolas, Courier New"
-                         FontSize="12.5"
-                         TextWrapping="Wrap"
-                         VerticalScrollBarVisibility="Auto"/>
-            </ScrollViewer>
+        <!-- 柔红顶部提示卡 -->
+        <Border Grid.Row="0"
+                Background="{StaticResource DangerBgBrush}"
+                CornerRadius="12"
+                Padding="16,12"
+                Margin="0,0,0,14">
+            <StackPanel>
+                <TextBlock x:Name="HeadingText"
+                           FontSize="16"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource DangerTextBrush}"/>
+                <TextBlock x:Name="DescriptionText"
+                           Margin="0,5,0,0"
+                           FontSize="12.5"
+                           TextWrapping="Wrap"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           LineHeight="19"/>
+            </StackPanel>
         </Border>
 
-        <StackPanel Grid.Row="3"
+        <!-- 单层滚动日志视图（移除外层嵌套 ScrollViewer，消除滚轮争抢） -->
+        <Border Grid.Row="1"
+                Margin="0,0,0,14"
+                Style="{StaticResource SurfaceCardStyle}"
+                Padding="14,12">
+            <TextBox x:Name="DetailTextBox"
+                     IsReadOnly="True"
+                     BorderThickness="0"
+                     Background="Transparent"
+                     Foreground="{StaticResource TextPrimaryBrush}"
+                     FontFamily="Consolas, Courier New"
+                     FontSize="12.5"
+                     TextWrapping="Wrap"
+                     VerticalScrollBarVisibility="Auto"
+                     HorizontalScrollBarVisibility="Auto"/>
+        </Border>
+
+        <StackPanel Grid.Row="2"
                     Orientation="Horizontal"
                     HorizontalAlignment="Right"
                     VerticalAlignment="Center">
             <Button x:Name="CopyButton"
-                    Width="120"
-                    Height="34"
+                    Style="{StaticResource PrimaryButtonStyle}"
+                    MinWidth="118"
                     Margin="0,0,10,0"
                     Click="CopyButton_Click"/>
             <Button x:Name="DismissButton"
-                    Width="120"
-                    Height="34"
+                    Style="{StaticResource DangerButtonStyle}"
+                    MinWidth="122"
                     Click="DismissButton_Click"/>
         </StackPanel>
     </Grid>
